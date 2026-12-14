@@ -7550,6 +7550,7 @@ function applyGuestMode(active) {
 
 async function toggleGuestMode() {
   if (guestModeActive) {
+    // --- Unlocking: always require verification ---
     if (hasPrivacyLock()) {
       const ok = await showPrivacyUnlock();
       if (!ok) return;
@@ -7558,10 +7559,21 @@ async function toggleGuestMode() {
         const ok = await verifyWithBiometrics();
         if (!ok) return;
       } catch { showToast("Biometric failed — guest mode stays on", "warning"); return; }
+    } else {
+      // No lock at all — force setup before allowing unlock
+      showToast("🔐 Set a Privacy Lock first to unlock Guest Mode", "warning");
+      openPrivacyLockSetup();
+      return;
     }
     applyGuestMode(false);
     showToast("Guest mode off — full data visible", "success");
   } else {
+    // --- Enabling: require a lock to be configured first ---
+    if (!hasPrivacyLock() && !appLockEnabledCache) {
+      showToast("🔐 Set a Privacy Lock first so only you can disable Guest Mode", "warning");
+      openPrivacyLockSetup();
+      return;
+    }
     applyGuestMode(true);
     showToast("👤 Guest mode on — details hidden", "success");
   }
@@ -7583,6 +7595,10 @@ async function unlockPrivateEntries() {
   } else if (appLockEnabledCache) {
     try { const ok = await verifyWithBiometrics(); if (!ok) return; }
     catch { showToast("Biometric failed", "error"); return; }
+  } else {
+    showToast("🔐 Set a Privacy Lock first to view private entries", "warning");
+    openPrivacyLockSetup();
+    return;
   }
   privateUnlocked = true;
   renderHistory();
