@@ -450,8 +450,15 @@
             </label>
             <input type="checkbox" id="guestModeSettingToggle" class="toggle-switch" />
           </div>
+          <div class="settings-item">
+            <label class="settings-item__label">
+              <span class="settings-item__text">Privacy Lock</span>
+              <span class="settings-item__desc" id="privacyLockStatus">Not set — tap to configure PIN or Pattern</span>
+            </label>
+            <button type="button" id="setupPrivacyLockBtn" class="small-btn primary-btn">Setup</button>
+          </div>
           <p class="settings-section-desc" style="margin-top: -4px; font-size: 0.68rem; opacity: 0.7;">
-            💡 Tip: Type <strong>"private"</strong> or <strong>🔒</strong> in a chat entry to mark it as private. Private entries require biometric unlock to view.
+            💡 Tip: Type <strong>"private"</strong> or <strong>🔒</strong> in a chat entry to mark it as private.
           </p>
           <hr class="settings-divider" />
           <h3 class="settings-section-title">Data Management</h3>
@@ -513,6 +520,118 @@
           <div class="modal-footer">
             <button type="button" id="resetConfirmBtn" class="primary-btn primary-btn--danger" disabled>Delete All Data</button>
             <button type="button" id="resetCancelBtn" class="secondary-btn">Cancel</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── Privacy Lock Setup Modal ────────────────────────────────── -->
+      <div id="privacyLockSetup" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="plSetupTitle">
+        <div class="modal-card modal-card--privacy">
+          <div class="modal-header">
+            <h3 id="plSetupTitle">🔐 Set Privacy Lock</h3>
+            <button type="button" class="modal-close-btn icon-btn" id="plSetupClose" aria-label="Close">&#10005;</button>
+          </div>
+          <div class="modal-body">
+            <!-- Method chooser -->
+            <div id="plMethodChooser">
+              <p class="pl-setup__subtitle">Choose your unlock method:</p>
+              <div class="pl-method-cards">
+                <button type="button" class="pl-method-card" data-method="pin">
+                  <span class="pl-method-card__icon">🔢</span>
+                  <span class="pl-method-card__title">PIN</span>
+                  <span class="pl-method-card__desc">4-digit secret code</span>
+                </button>
+                <button type="button" class="pl-method-card" data-method="pattern">
+                  <span class="pl-method-card__icon">⬡</span>
+                  <span class="pl-method-card__title">Pattern</span>
+                  <span class="pl-method-card__desc">Draw a pattern to unlock</span>
+                </button>
+                <button type="button" class="pl-method-card" data-method="biometric">
+                  <span class="pl-method-card__icon">👆</span>
+                  <span class="pl-method-card__title">Biometric</span>
+                  <span class="pl-method-card__desc">Fingerprint or Face ID</span>
+                </button>
+              </div>
+            </div>
+            <!-- PIN setup step -->
+            <div id="plPinSetup" class="hidden">
+              <p class="pl-setup__subtitle" id="plPinLabel">Enter a 4-digit PIN:</p>
+              <div class="pin-dots" id="plPinDots">
+                <span class="pin-dot"></span><span class="pin-dot"></span><span class="pin-dot"></span><span class="pin-dot"></span>
+              </div>
+              <div class="pin-pad">
+                <button type="button" class="pin-key" data-key="1">1</button>
+                <button type="button" class="pin-key" data-key="2">2</button>
+                <button type="button" class="pin-key" data-key="3">3</button>
+                <button type="button" class="pin-key" data-key="4">4</button>
+                <button type="button" class="pin-key" data-key="5">5</button>
+                <button type="button" class="pin-key" data-key="6">6</button>
+                <button type="button" class="pin-key" data-key="7">7</button>
+                <button type="button" class="pin-key" data-key="8">8</button>
+                <button type="button" class="pin-key" data-key="9">9</button>
+                <button type="button" class="pin-key pin-key--empty"></button>
+                <button type="button" class="pin-key" data-key="0">0</button>
+                <button type="button" class="pin-key pin-key--backspace" data-key="back">⌫</button>
+              </div>
+            </div>
+            <!-- Pattern setup step -->
+            <div id="plPatternSetup" class="hidden">
+              <p class="pl-setup__subtitle" id="plPatternLabel">Draw your pattern (connect at least 4 dots):</p>
+              <div class="pattern-grid" id="plPatternGrid">
+                <div class="pattern-dot" data-dot="0"></div><div class="pattern-dot" data-dot="1"></div><div class="pattern-dot" data-dot="2"></div>
+                <div class="pattern-dot" data-dot="3"></div><div class="pattern-dot" data-dot="4"></div><div class="pattern-dot" data-dot="5"></div>
+                <div class="pattern-dot" data-dot="6"></div><div class="pattern-dot" data-dot="7"></div><div class="pattern-dot" data-dot="8"></div>
+              </div>
+              <button type="button" class="link-btn" id="plPatternReset">Reset pattern</button>
+            </div>
+          </div>
+          <div class="modal-footer" id="plSetupFooter" style="display:none">
+            <button type="button" id="plRemoveLockBtn" class="secondary-btn" style="display:none">Remove Lock</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── Privacy Unlock Overlay ───────────────────────────────────── -->
+      <div id="privacyUnlock" class="privacy-unlock hidden" role="dialog" aria-modal="true" aria-label="Unlock">
+        <div class="privacy-unlock__card">
+          <div class="privacy-unlock__header">
+            <span class="privacy-unlock__icon">🔒</span>
+            <h3 class="privacy-unlock__title" id="unlockTitle">Unlock</h3>
+            <p class="privacy-unlock__sub" id="unlockSubtitle">Enter your PIN to continue</p>
+          </div>
+          <!-- PIN unlock -->
+          <div id="unlockPinView">
+            <div class="pin-dots" id="unlockPinDots">
+              <span class="pin-dot"></span><span class="pin-dot"></span><span class="pin-dot"></span><span class="pin-dot"></span>
+            </div>
+            <div class="pin-pad">
+              <button type="button" class="pin-key" data-key="1">1</button>
+              <button type="button" class="pin-key" data-key="2">2</button>
+              <button type="button" class="pin-key" data-key="3">3</button>
+              <button type="button" class="pin-key" data-key="4">4</button>
+              <button type="button" class="pin-key" data-key="5">5</button>
+              <button type="button" class="pin-key" data-key="6">6</button>
+              <button type="button" class="pin-key" data-key="7">7</button>
+              <button type="button" class="pin-key" data-key="8">8</button>
+              <button type="button" class="pin-key" data-key="9">9</button>
+              <button type="button" class="pin-key pin-key--empty"></button>
+              <button type="button" class="pin-key" data-key="0">0</button>
+              <button type="button" class="pin-key pin-key--backspace" data-key="back">⌫</button>
+            </div>
+          </div>
+          <!-- Pattern unlock -->
+          <div id="unlockPatternView" class="hidden">
+            <div class="pattern-grid" id="unlockPatternGrid">
+              <div class="pattern-dot" data-dot="0"></div><div class="pattern-dot" data-dot="1"></div><div class="pattern-dot" data-dot="2"></div>
+              <div class="pattern-dot" data-dot="3"></div><div class="pattern-dot" data-dot="4"></div><div class="pattern-dot" data-dot="5"></div>
+              <div class="pattern-dot" data-dot="6"></div><div class="pattern-dot" data-dot="7"></div><div class="pattern-dot" data-dot="8"></div>
+            </div>
+          </div>
+          <div class="privacy-unlock__footer">
+            <button type="button" id="unlockBiometricBtn" class="privacy-unlock__bio-btn" style="display:none">
+              👆 Use Biometric
+            </button>
+            <button type="button" id="unlockCancelBtn" class="link-btn">Cancel</button>
           </div>
         </div>
       </div>

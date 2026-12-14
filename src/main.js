@@ -7142,10 +7142,390 @@ if (resetConfirmBtn) {
   });
 }
 
-// ── Guest Mode & Private Transactions ──────────────────────────────────────
-let guestModeActive = localStorage.getItem("guestMode") === "true";
-let privateUnlocked = false; // unlocked for this session only
+// ── Privacy Lock System (PIN / Pattern / Biometric) ────────────────────────
 
+// --- Hashing helper ---
+async function hashSecret(str) {
+  const data = new TextEncoder().encode(str + "expense-privacy-salt");
+  const buf = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+// --- State ---
+let guestModeActive = localStorage.getItem("guestMode") === "true";
+let privateUnlocked = false;
+let privacyLockMethod = null;   // "pin" | "pattern" | "biometric" | null
+let privacyLockHash = null;
+let _unlockResolve = null;      // for promise-based unlock
+
+// Load saved lock config
+(async function loadPrivacyLock() {
+  privacyLockMethod = await getSetting("privacyLockMethod");
+  privacyLockHash = await getSetting("privacyLockHash");
+  updatePrivacyLockStatus();
+})();
+
+function updatePrivacyLockStatus() {
+  const statusEl = document.querySelector("#privacyLockStatus");
+  const setupBtn = document.querySelector("#setupPrivacyLockBtn");
+  if (!statusEl) return;
+  if (privacyLockMethod) {
+    const labels = { pin: "🔢 PIN", pattern: "⬡ Pattern", biometric: "👆 Biometric" };
+    statusEl.textContent = `${labels[privacyLockMethod] || privacyLockMethod} is active`;
+    if (setupBtn) setupBtn.textContent = "Change";
+  } else {
+    statusEl.textContent = "Not set — tap to configure PIN or Pattern";
+    if (setupBtn) setupBtn.textContent = "Setup";
+  }
+}
+
+function hasPrivacyLock() {
+  return !!privacyLockMethod;
+}
+
+// --- PIN pad logic (reusable for setup + unlock) ---
+function initPinPad(container, dotsContainer, onComplete) {
+  let pin = "";
+  const dots = dotsContainer.querySelectorAll(".pin-dot");
+  const updateDots = () => dots.forEach((d, i) => {
+    d.classList.toggle("pin-dot--filled", i < pin.length);
+    d.classList.remove("pin-dot--error");
+  });
+  const showError = () => {
+    dots.forEach(d => { d.classList.add("pin-dot--error"); d.classList.remove("pin-dot--filled"); });
+    setTimeout(() => { pin = ""; updateDots(); }, 500);
+  };
+
+  container.querySelectorAll(".pin-key[data-key]").forEach(key => {
+    key.onclick = () => {
+      if (navigator.vibrate) navigator.vibrate(10);
+      const k = key.dataset.key;
+      if (k === "back") { pin = pin.slice(0, -1); updateDots(); return; }
+      if (pin.length >= 4) return;
+      pin += k;
+      updateDots();
+      if (pin.length === 4) onComplete(pin, showError);
+    };
+  });
+
+  return { reset() { pin = ""; updateDots(); }, showError };
+}
+
+// --- Pattern grid logic (reusable) ---
+function initPatternGrid(gridEl, onComplete) {
+  let sequence = [];
+  let drawing = false;
+  const dots = gridEl.querySelectorAll(".pattern-dot");
+  let svgEl = gridEl.querySelector(".pattern-svg");
+  if (!svgEl) {
+    svgEl = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svgEl.classList.add("pattern-svg");
+    gridEl.appendChild(svgEl);
+  }
+
+  function getDotCenter(dot) {
+    const gr = gridEl.getBoundingClientRect();
+    const dr = dot.getBoundingClientRect();
+    return { x: dr.left + dr.width / 2 - gr.left, y: dr.top + dr.height / 2 - gr.top };
+  }
+
+  function drawLines(seq, cls = "") {
+    svgEl.innerHTML = "";
+    for (let i = 1; i < seq.length; i++) {
+      const a = getDotCenter(dots[seq[i - 1]]);
+      const b = getDotCenter(dots[seq[i]]);
+      const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+      line.setAttribute("x1", a.x); line.setAttribute("y1", a.y);
+      line.setAttribute("x2", b.x); line.setAttribute("y2", b.y);
+      line.classList.add("pattern-line");
+      if (cls) line.classList.add(cls);
+      svgEl.appendChild(line);
+    }
+  }
+
+  function resetGrid() {
+    sequence = [];
+    drawing = false;
+    dots.forEach(d => { d.classList.remove("pattern-dot--active", "pattern-dot--error"); });
+    svgEl.innerHTML = "";
+  }
+
+  function showError() {
+    dots.forEach(d => { if (d.classList.contains("pattern-dot--active")) d.classList.add("pattern-dot--error"); });
+    drawLines(sequence, "pattern-line--error");
+    setTimeout(resetGrid, 600);
+  }
+
+  function hitTest(x, y) {
+    for (let i = 0; i < dots.length; i++) {
+      const r = dots[i].getBoundingClientRect();
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      if (Math.hypot(x - cx, y - cy) < 28) return i;
+    }
+    return -1;
+  }
+
+  function addDot(idx) {
+    if (idx < 0 || sequence.includes(idx)) return;
+    sequence.push(idx);
+    dots[idx].classList.add("pattern-dot--active");
+    if (navigator.vibrate) navigator.vibrate(10);
+    drawLines(sequence);
+  }
+
+  function onPointerDown(e) {
+    e.preventDefault();
+    resetGrid();
+    drawing = true;
+    const t = e.touches ? e.touches[0] : e;
+    addDot(hitTest(t.clientX, t.clientY));
+  }
+  function onPointerMove(e) {
+    if (!drawing) return;
+    e.preventDefault();
+    const t = e.touches ? e.touches[0] : e;
+    addDot(hitTest(t.clientX, t.clientY));
+  }
+  function onPointerUp(e) {
+    if (!drawing) return;
+    drawing = false;
+    if (sequence.length >= 4) {
+      onComplete(sequence.join(","), showError);
+    } else if (sequence.length > 0) {
+      showError();
+    }
+  }
+
+  gridEl.addEventListener("mousedown", onPointerDown);
+  gridEl.addEventListener("mousemove", onPointerMove);
+  gridEl.addEventListener("mouseup", onPointerUp);
+  gridEl.addEventListener("touchstart", onPointerDown, { passive: false });
+  gridEl.addEventListener("touchmove", onPointerMove, { passive: false });
+  gridEl.addEventListener("touchend", onPointerUp);
+
+  return { reset: resetGrid, showError };
+}
+
+// --- Setup Modal ---
+const plSetup = document.querySelector("#privacyLockSetup");
+const plSetupClose = document.querySelector("#plSetupClose");
+const plMethodChooser = document.querySelector("#plMethodChooser");
+const plPinSetup = document.querySelector("#plPinSetup");
+const plPatternSetup = document.querySelector("#plPatternSetup");
+const plPinLabel = document.querySelector("#plPinLabel");
+const plPatternLabel = document.querySelector("#plPatternLabel");
+const plRemoveLockBtn = document.querySelector("#plRemoveLockBtn");
+const plSetupFooter = document.querySelector("#plSetupFooter");
+let setupPinPad = null, setupPatternGrid = null;
+let setupStep = "choose"; // "choose" | "enter" | "confirm"
+let setupTempValue = "";
+
+function openPrivacyLockSetup() {
+  if (!plSetup) return;
+  setupStep = "choose";
+  setupTempValue = "";
+  plMethodChooser.classList.remove("hidden");
+  plPinSetup.classList.add("hidden");
+  plPatternSetup.classList.add("hidden");
+  plSetupFooter.style.display = privacyLockMethod ? "flex" : "none";
+  plRemoveLockBtn.style.display = privacyLockMethod ? "inline-flex" : "none";
+  plSetup.classList.remove("hidden");
+  document.body.classList.add("modal-open");
+}
+
+function closePrivacyLockSetup() {
+  if (!plSetup) return;
+  plSetup.classList.add("hidden");
+  document.body.classList.remove("modal-open");
+}
+
+if (document.querySelector("#setupPrivacyLockBtn"))
+  document.querySelector("#setupPrivacyLockBtn").addEventListener("click", openPrivacyLockSetup);
+if (plSetupClose) plSetupClose.addEventListener("click", closePrivacyLockSetup);
+if (plSetup) plSetup.addEventListener("click", (e) => { if (e.target === plSetup) closePrivacyLockSetup(); });
+
+// Method card clicks
+if (plMethodChooser) {
+  plMethodChooser.addEventListener("click", async (e) => {
+    const card = e.target.closest("[data-method]");
+    if (!card) return;
+    const method = card.dataset.method;
+
+    if (method === "biometric") {
+      try {
+        const ok = await verifyWithBiometrics();
+        if (ok) {
+          privacyLockMethod = "biometric";
+          privacyLockHash = null;
+          await putSetting("privacyLockMethod", "biometric");
+          await putSetting("privacyLockHash", null);
+          updatePrivacyLockStatus();
+          closePrivacyLockSetup();
+          showToast("👆 Biometric lock set!", "success");
+        }
+      } catch { showToast("Biometric not available", "error"); }
+      return;
+    }
+
+    if (method === "pin") {
+      plMethodChooser.classList.add("hidden");
+      plPinSetup.classList.remove("hidden");
+      plPinLabel.textContent = "Enter a 4-digit PIN:";
+      setupStep = "enter";
+      if (!setupPinPad) {
+        setupPinPad = initPinPad(plPinSetup, document.querySelector("#plPinDots"), async (pin, showErr) => {
+          if (setupStep === "enter") {
+            setupTempValue = pin;
+            setupStep = "confirm";
+            plPinLabel.textContent = "Confirm your PIN:";
+            setupPinPad.reset();
+          } else if (setupStep === "confirm") {
+            if (pin === setupTempValue) {
+              privacyLockMethod = "pin";
+              privacyLockHash = await hashSecret(pin);
+              await putSetting("privacyLockMethod", "pin");
+              await putSetting("privacyLockHash", privacyLockHash);
+              updatePrivacyLockStatus();
+              closePrivacyLockSetup();
+              showToast("🔢 PIN lock set!", "success");
+            } else {
+              showErr();
+              showToast("PINs don't match — try again", "warning");
+              setupStep = "enter";
+              plPinLabel.textContent = "Enter a 4-digit PIN:";
+            }
+          }
+        });
+      } else { setupPinPad.reset(); }
+    }
+
+    if (method === "pattern") {
+      plMethodChooser.classList.add("hidden");
+      plPatternSetup.classList.remove("hidden");
+      plPatternLabel.textContent = "Draw your pattern (connect at least 4 dots):";
+      setupStep = "enter";
+      if (!setupPatternGrid) {
+        setupPatternGrid = initPatternGrid(document.querySelector("#plPatternGrid"), async (pat, showErr) => {
+          if (setupStep === "enter") {
+            setupTempValue = pat;
+            setupStep = "confirm";
+            plPatternLabel.textContent = "Confirm your pattern:";
+          } else if (setupStep === "confirm") {
+            if (pat === setupTempValue) {
+              privacyLockMethod = "pattern";
+              privacyLockHash = await hashSecret(pat);
+              await putSetting("privacyLockMethod", "pattern");
+              await putSetting("privacyLockHash", privacyLockHash);
+              updatePrivacyLockStatus();
+              closePrivacyLockSetup();
+              showToast("⬡ Pattern lock set!", "success");
+            } else {
+              showErr();
+              showToast("Patterns don't match — try again", "warning");
+              setupStep = "enter";
+              plPatternLabel.textContent = "Draw your pattern:";
+            }
+          }
+        });
+      } else { setupPatternGrid.reset(); }
+    }
+  });
+}
+
+// Pattern reset button
+const plPatternReset = document.querySelector("#plPatternReset");
+if (plPatternReset) plPatternReset.addEventListener("click", () => {
+  setupStep = "enter";
+  setupTempValue = "";
+  plPatternLabel.textContent = "Draw your pattern (connect at least 4 dots):";
+  if (setupPatternGrid) setupPatternGrid.reset();
+});
+
+// Remove lock
+if (plRemoveLockBtn) {
+  plRemoveLockBtn.addEventListener("click", async () => {
+    const ok = await showConfirm("Remove Privacy Lock", "This will remove your PIN/Pattern lock. Continue?");
+    if (!ok) return;
+    privacyLockMethod = null;
+    privacyLockHash = null;
+    await putSetting("privacyLockMethod", null);
+    await putSetting("privacyLockHash", null);
+    updatePrivacyLockStatus();
+    closePrivacyLockSetup();
+    showToast("Privacy lock removed", "success");
+  });
+}
+
+// --- Unlock Overlay ---
+const privacyUnlockEl = document.querySelector("#privacyUnlock");
+const unlockTitle = document.querySelector("#unlockTitle");
+const unlockSubtitle = document.querySelector("#unlockSubtitle");
+const unlockPinView = document.querySelector("#unlockPinView");
+const unlockPatternView = document.querySelector("#unlockPatternView");
+const unlockBiometricBtn = document.querySelector("#unlockBiometricBtn");
+const unlockCancelBtn = document.querySelector("#unlockCancelBtn");
+let unlockPinPad = null, unlockPatternInst = null;
+
+function showPrivacyUnlock() {
+  return new Promise((resolve) => {
+    if (!hasPrivacyLock()) { resolve(true); return; }
+    _unlockResolve = resolve;
+
+    // Show the right view based on method
+    unlockPinView.classList.toggle("hidden", privacyLockMethod !== "pin");
+    unlockPatternView.classList.toggle("hidden", privacyLockMethod !== "pattern");
+
+    if (privacyLockMethod === "pin") {
+      unlockSubtitle.textContent = "Enter your 4-digit PIN";
+      if (!unlockPinPad) {
+        unlockPinPad = initPinPad(unlockPinView, document.querySelector("#unlockPinDots"), async (pin, showErr) => {
+          const h = await hashSecret(pin);
+          if (h === privacyLockHash) { resolveUnlock(true); }
+          else { showErr(); if (navigator.vibrate) navigator.vibrate([100, 50, 100]); }
+        });
+      } else { unlockPinPad.reset(); }
+    } else if (privacyLockMethod === "pattern") {
+      unlockSubtitle.textContent = "Draw your pattern";
+      if (!unlockPatternInst) {
+        unlockPatternInst = initPatternGrid(document.querySelector("#unlockPatternGrid"), async (pat, showErr) => {
+          const h = await hashSecret(pat);
+          if (h === privacyLockHash) { resolveUnlock(true); }
+          else { showErr(); if (navigator.vibrate) navigator.vibrate([100, 50, 100]); }
+        });
+      } else { unlockPatternInst.reset(); }
+    } else if (privacyLockMethod === "biometric") {
+      unlockPinView.classList.add("hidden");
+      unlockPatternView.classList.add("hidden");
+      unlockSubtitle.textContent = "Use biometric to unlock";
+      // Auto-trigger biometric
+      triggerBiometricUnlock();
+    }
+
+    // Always show biometric button as an alternative if WebAuthn available
+    unlockBiometricBtn.style.display = privacyLockMethod !== "biometric" && appLockEnabledCache ? "inline-flex" : (privacyLockMethod === "biometric" ? "inline-flex" : "none");
+
+    privacyUnlockEl.classList.remove("hidden");
+    document.body.classList.add("modal-open");
+  });
+}
+
+function resolveUnlock(result) {
+  privacyUnlockEl.classList.add("hidden");
+  document.body.classList.remove("modal-open");
+  if (_unlockResolve) { _unlockResolve(result); _unlockResolve = null; }
+}
+
+async function triggerBiometricUnlock() {
+  try {
+    const ok = await verifyWithBiometrics();
+    if (ok) resolveUnlock(true);
+  } catch { showToast("Biometric failed", "error"); }
+}
+
+if (unlockBiometricBtn) unlockBiometricBtn.addEventListener("click", triggerBiometricUnlock);
+if (unlockCancelBtn) unlockCancelBtn.addEventListener("click", () => resolveUnlock(false));
+
+// --- Guest Mode (now uses Privacy Lock) ---
 const guestModeBtn = document.querySelector("#guestModeBtn");
 const guestModeSettingToggle = document.querySelector("#guestModeSettingToggle");
 const guestIconOff = document.querySelector(".guest-icon--off");
@@ -7163,28 +7543,24 @@ function applyGuestMode(active) {
   if (guestIconOff) guestIconOff.style.display = active ? "none" : "";
   if (guestIconOn) guestIconOn.style.display = active ? "" : "none";
   if (guestModeSettingToggle) guestModeSettingToggle.checked = active;
-  // Re-render affected views
   renderHistory();
   if (typeof renderRecentTransactions === "function") renderRecentTransactions();
   if (activityViewAccountId) renderAccountActivity(activityViewAccountId);
 }
 
-function toggleGuestMode() {
+async function toggleGuestMode() {
   if (guestModeActive) {
-    // Turning off guest mode — require biometric if app lock enabled
-    if (appLockEnabledCache) {
-      verifyWithBiometrics().then((ok) => {
-        if (ok) {
-          applyGuestMode(false);
-          showToast("Guest mode off — full data visible", "success");
-        }
-      }).catch(() => {
-        showToast("Biometric failed — guest mode stays on", "warning");
-      });
-    } else {
-      applyGuestMode(false);
-      showToast("Guest mode off", "success");
+    if (hasPrivacyLock()) {
+      const ok = await showPrivacyUnlock();
+      if (!ok) return;
+    } else if (appLockEnabledCache) {
+      try {
+        const ok = await verifyWithBiometrics();
+        if (!ok) return;
+      } catch { showToast("Biometric failed — guest mode stays on", "warning"); return; }
     }
+    applyGuestMode(false);
+    showToast("Guest mode off — full data visible", "success");
   } else {
     applyGuestMode(true);
     showToast("👤 Guest mode on — details hidden", "success");
@@ -7197,25 +7573,23 @@ if (guestModeSettingToggle) {
   guestModeSettingToggle.addEventListener("change", toggleGuestMode);
 }
 
-// Apply saved state on load
 if (guestModeActive) applyGuestMode(true);
 
-// Private transactions unlock
+// --- Private Transactions (now uses Privacy Lock) ---
 async function unlockPrivateEntries() {
-  try {
-    const ok = await verifyWithBiometrics();
-    if (ok) {
-      privateUnlocked = true;
-      renderHistory();
-      if (activityViewAccountId) renderAccountActivity(activityViewAccountId);
-      showToast("🔓 Private entries unlocked for this session", "success");
-    }
-  } catch {
-    showToast("Biometric verification failed", "error");
+  if (hasPrivacyLock()) {
+    const ok = await showPrivacyUnlock();
+    if (!ok) return;
+  } else if (appLockEnabledCache) {
+    try { const ok = await verifyWithBiometrics(); if (!ok) return; }
+    catch { showToast("Biometric failed", "error"); return; }
   }
+  privateUnlocked = true;
+  renderHistory();
+  if (activityViewAccountId) renderAccountActivity(activityViewAccountId);
+  showToast("🔓 Private entries unlocked for this session", "success");
 }
 
-// Toggle private flag on existing transaction
 async function togglePrivateFlag(id) {
   const expense = await getExpense(id);
   if (!expense) return;
