@@ -1,0 +1,34 @@
+# ── Water Reminder Push Worker ──────────────────────────────────────────
+# Cloudflare Worker that sends Web Push notifications for water rotations.
+#
+# Setup:
+#   1. npm install
+#   2. npx wrangler login
+#   3. npx wrangler kv namespace create PUSH_SUBS
+#      → Copy the ID into [[kv_namespaces]] below
+#   4. Set secrets:
+#      npx wrangler secret put VAPID_PRIVATE_JWK  (paste the JWK JSON)
+#      npx wrangler secret put VAPID_PUBLIC_KEY    (paste the base64url key)
+#      npx wrangler secret put API_KEY             (paste the API key)
+#      npx wrangler secret put CRON_SECRET         (paste the cron secret)
+#   5. npx wrangler deploy
+
+name = "water-reminder-push"
+main = "worker.js"
+compatibility_date = "2024-12-01"
+
+# Allowed origins for CORS (comma-separated)
+# Update with your actual deployed app URL
+[vars]
+ALLOWED_ORIGINS = "https://my-personal-expenses-85d9c.web.app,https://my-personal-expenses-85d9c.firebaseapp.com"
+
+# KV Namespace binding
+# Replace the ID below after running: npx wrangler kv namespace create PUSH_SUBS
+[[kv_namespaces]]
+binding = "PUSH_SUBS"
+id = "d0068f01532d4f8d8c19898ca44b22f3"
+
+# Cloudflare Cron Trigger — runs daily at 12:00 PM UTC = 5:30 PM IST
+# Checks all users' water schedules and sends push to those with turns today.
+[triggers]
+crons = ["0 12 * * *"]

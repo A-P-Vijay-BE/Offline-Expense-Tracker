@@ -57,7 +57,9 @@ coverage/
 .parcel-cache/
 .turbo/
 
-# Push notification setup (WIP / contains secrets)
+# Push notification setup docs
 PUSH-SETUP.md
-cloudflare-worker/
-src/push-manager.js
+
+# Cloudflare Worker secrets & deps (worker code is tracked)
+cloudflare-worker/node_modules/
+cloudflare-worker/vapid-keys.json
