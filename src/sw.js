@@ -1,6 +1,11 @@
 // ── Custom Service Worker ────────────────────────────────────────────────────
 // Extends Workbox precaching with background water rotation reminders.
-// Uses Periodic Background Sync to fire notifications even when the app is closed.
+// Uses MULTIPLE strategies to maximize notification reliability:
+//  1) Periodic Background Sync  — wakes SW even when app is closed (~1h+)
+//  2) One-shot Background Sync  — fires on connectivity changes
+//  3) SW Lifecycle piggybacking — checks on install, activate, fetch events
+//  4) Main-thread heartbeat     — messages from app keep SW alive in background
+//  5) postMessage               — immediate check when app opens
 
 import { precacheAndRoute, cleanupOutdatedCaches, createHandlerBoundToURL } from "workbox-precaching";
 import { clientsClaim } from "workbox-core";
@@ -152,12 +157,23 @@ function isReminderTime(rotation) {
   return now.getHours() > h || (now.getHours() === h && now.getMinutes() >= m);
 }
 
+/** Throttle: skip checks within 10 seconds of the last one */
+let _lastCheckTs = 0;
+const CHECK_THROTTLE_MS = 10_000;
+
 /**
  * Check all active rotations and show notifications for due ones.
  * Uses a persistent "shown" record in IndexedDB Settings store to avoid
  * duplicate notifications across SW restarts.
+ *
+ * Also re-registers one-shot sync after firing, to create another SW
+ * wake-up opportunity soon.
  */
 async function checkAndNotify() {
+  const now = Date.now();
+  if (now - _lastCheckTs < CHECK_THROTTLE_MS) return;
+  _lastCheckTs = now;
+
   try {
     const rotations = await getActiveRotations();
     const today = todayKey();
@@ -167,10 +183,16 @@ async function checkAndNotify() {
     const shownSet = new Set(shownRaw);
 
     let newShown = false;
+    let hasPendingReminders = false;
 
     for (const rot of rotations) {
       if (rot.nextDate !== today) continue;
-      if (!isReminderTime(rot)) continue;
+
+      if (!isReminderTime(rot)) {
+        // Not time yet, but it's due today — worth re-checking later
+        hasPendingReminders = true;
+        continue;
+      }
 
       const key = `${rot.id}:${today}`;
       if (shownSet.has(key)) continue;
@@ -195,25 +217,56 @@ async function checkAndNotify() {
       const todayEntries = [...shownSet].filter((k) => k.endsWith(`:${today}`));
       await putSetting("sw-shown-notifications", todayEntries);
     }
+
+    // If there are pending reminders (due today but not time yet),
+    // re-register one-shot sync so the browser wakes us again.
+    if (hasPendingReminders && "sync" in self.registration) {
+      try {
+        await self.registration.sync.register("water-reminder-check");
+      } catch (_) { /* sync may not be supported */ }
+    }
   } catch (err) {
     // Silently fail — DB may not be initialized yet or no rotations exist
     console.warn("[SW] Water reminder check failed:", err);
   }
 }
 
+
+// ── SW Lifecycle Piggybacking ───────────────────────────────────────────────
+// Check reminders on EVERY SW wake-up — install, activate, and periodic events.
+// This maximizes the chances of firing notifications even without a push server.
+
+self.addEventListener("install", (event) => {
+  // Don't delay install, but fire-and-forget a reminder check
+  event.waitUntil(
+    self.skipWaiting().then(() => checkAndNotify()).catch(() => {})
+  );
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    Promise.all([
+      self.clients.claim(),
+      checkAndNotify().catch(() => {}),
+    ])
+  );
+});
+
+
 // ── Periodic Background Sync ────────────────────────────────────────────────
-// Fires even when the app is closed. The browser decides the exact interval
-// (minimum ~12 hours for installed PWAs), which is fine for daily reminders.
+// Fires even when the app is closed. We register with 1-hour interval;
+// Chrome may adjust based on site engagement. For installed PWAs with daily
+// use (like this expense tracker), it fires reasonably frequently.
 
 self.addEventListener("periodicsync", (event) => {
-  if (event.tag === "water-reminder-check") {
+  if (event.tag === "water-reminder-check" || event.tag === "water-reminder-frequent") {
     event.waitUntil(checkAndNotify());
   }
 });
 
 // ── Regular Sync (Fallback) ─────────────────────────────────────────────────
-// If periodic sync isn't available, a one-shot sync can still fire when
-// connectivity changes or the browser decides to wake us.
+// One-shot sync fires on connectivity changes or when the browser decides to.
+// We re-register after each check to create a continuous wake-up cycle.
 
 self.addEventListener("sync", (event) => {
   if (event.tag === "water-reminder-check") {
@@ -243,12 +296,107 @@ self.addEventListener("notificationclick", (event) => {
   );
 });
 
+// ── Web Push Handler ───────────────────────────────────────────────────────
+// THIS IS THE KEY FEATURE for reliable background notifications.
+// The Cloudflare Worker sends us a push (empty payload) when it determines
+// that the user has a water rotation due today. The SW wakes up — even if
+// the app hasn't been opened for days — checks IndexedDB, and shows the
+// notification. This is the same mechanism WhatsApp/Gmail use.
+
+self.addEventListener("push", (event) => {
+  console.log("[SW] 🔔 Push received!");
+
+  event.waitUntil(
+    (async () => {
+      try {
+        const rotations = await getActiveRotations();
+        const today = todayKey();
+        let notified = false;
+
+        for (const rot of rotations) {
+          if (rot.nextDate !== today) {
+            // Also check if today falls on a cycle boundary
+            // (nextDate may be stale if user hasn't opened app)
+            if (!isRotationDueBySchedule(rot, today)) continue;
+          }
+
+          const key = `push:${rot.id}:${today}`;
+
+          // Check shown-notifications to avoid duplicates
+          const shownRaw = (await getSetting("sw-shown-notifications")) || [];
+          if (shownRaw.includes(key)) continue;
+
+          await self.registration.showNotification(`🚰 ${rot.name}`, {
+            body: "Innikku thanneer murai! 💧 (Tonight is your water turn)",
+            tag: `water-push-${rot.id}-${today}`,
+            icon: "/icons/icon-192.png",
+            badge: "/icons/icon-192.png",
+            requireInteraction: true,
+            renotify: false,
+            vibrate: [200, 100, 200, 100, 200],
+            data: { rotationId: rot.id, type: "water-push-reminder", url: "/" },
+            actions: [
+              { action: "open", title: "Open App" },
+              { action: "done", title: "Done ✅" },
+            ],
+          });
+
+          // Mark as shown
+          shownRaw.push(key);
+          await putSetting(
+            "sw-shown-notifications",
+            shownRaw.filter((k) => k.endsWith(`:${today}`))
+          );
+          notified = true;
+        }
+
+        // If push arrived but no rotation is due, show a minimal notification
+        // (Chrome requires a visible notification for every push)
+        if (!notified) {
+          // Check if we need to show something (Chrome's budget system)
+          // For high-engagement apps, we can skip — but to be safe:
+          const shownRaw = (await getSetting("sw-shown-notifications")) || [];
+          if (!shownRaw.includes(`push-noop:${today}`)) {
+            // Don't show anything — rely on Chrome's engagement budget
+            // For a daily-use expense tracker, budget is generous
+            console.log("[SW] Push received but no rotation due today — silent");
+          }
+        }
+      } catch (err) {
+        console.error("[SW] Push handler error:", err);
+        // Fallback: show a generic notification so Chrome doesn't complain
+        await self.registration.showNotification("💧 Water Reminder", {
+          body: "Open the app to check your water schedule",
+          tag: "water-push-fallback",
+          icon: "/icons/icon-192.png",
+          data: { type: "water-push-fallback", url: "/" },
+        });
+      }
+    })()
+  );
+});
+
+/**
+ * Check if a rotation is due today based on cycle calculation.
+ * Works even if nextDate is stale (user hasn't opened app to advance it).
+ */
+function isRotationDueBySchedule(rot, today) {
+  if (!rot.active) return false;
+  const anchor = new Date(rot.nextDate + "T00:00:00");
+  const todayDate = new Date(today + "T00:00:00");
+  const diffMs = todayDate.getTime() - anchor.getTime();
+  const diffDays = Math.round(diffMs / 86400000);
+  if (diffDays < 0) return false;
+  return diffDays % rot.cycleDays === 0;
+}
+
 // ── Message Handler ─────────────────────────────────────────────────────────
 // The main thread can ask us to check reminders immediately via postMessage.
-// This is useful when the app opens and wants to trigger an immediate check.
+// Also handles the background heartbeat: the app sends HEARTBEAT messages
+// every 60 seconds while the tab is in the background, keeping the SW alive.
 
 self.addEventListener("message", (event) => {
-  if (event.data?.type === "CHECK_WATER_REMINDERS") {
+  if (event.data?.type === "CHECK_WATER_REMINDERS" || event.data?.type === "HEARTBEAT") {
     event.waitUntil(checkAndNotify());
   }
 

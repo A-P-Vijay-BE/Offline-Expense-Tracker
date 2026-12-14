@@ -1,4 +1,4 @@
-import { getTamilDateShort, getMoonPhase, getTamilMonthsForGregorianMonth } from "./tn-calendar.js";
+import { getTamilDateShort, getMoonPhase, getTamilMonthsForGregorianMonth, getSubaMuhurtam } from "./tn-calendar.js";
 
 const CHART_COLORS = [
   "#128c7e",
@@ -246,8 +246,13 @@ export function renderDailyHeatmap(dailyData, currentMonth, formatAmount, year, 
     return `<div class="daily-heatmap">${titleBar}<p class="heatmap__empty">No spending recorded this month yet.</p></div>`;
   }
 
-  const weekdays = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
-  const headers = weekdays.map((d) => `<div class="heatmap__wday">${d}</div>`).join("");
+  const weekdays = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+  const headers = weekdays.map((d, i) => {
+    let wdCls = "heatmap__wday";
+    if (i === 0) wdCls += " heatmap__wday--sun";
+    else if (i === 6) wdCls += " heatmap__wday--sat";
+    return `<div class="${wdCls}">${d}</div>`;
+  }).join("");
 
   const startOffset = new Date(year, month - 1, 1).getDay();
   const blanks = Array(startOffset).fill('<div class="heatmap__cell heatmap__cell--blank"></div>').join("");
@@ -261,28 +266,35 @@ export function renderDailyHeatmap(dailyData, currentMonth, formatAmount, year, 
   const spendDays = dailyData.filter((d) => d.amount > 0).length;
   const avgSpend = spendDays > 0 ? totalSpent / spendDays : 0;
   const peakDay = dailyData.reduce((mx, d) => (d.amount > mx.amount ? d : mx), dailyData[0]);
+  // Count no-spend past days (not future)
+  const pastDays = dailyData.filter((d) => {
+    const dk = `${monthKey}-${String(d.day).padStart(2, "0")}`;
+    return dk <= todayDk;
+  });
+  const noSpendCount = pastDays.filter((d) => d.amount === 0).length;
 
   const statsBar = totalSpent > 0 ? `
     <div class="heatmap__stats">
       <div class="heatmap__stat">
         <span class="heatmap__stat-value">${formatAmount(totalSpent)}</span>
-        <span class="heatmap__stat-label">Total</span>
+        <span class="heatmap__stat-label">TOTAL</span>
       </div>
       <div class="heatmap__stat-divider"></div>
       <div class="heatmap__stat">
         <span class="heatmap__stat-value">${formatAmount(Math.round(avgSpend))}</span>
-        <span class="heatmap__stat-label">Daily Avg</span>
+        <span class="heatmap__stat-label">DAILY AVG</span>
       </div>
       <div class="heatmap__stat-divider"></div>
       <div class="heatmap__stat">
         <span class="heatmap__stat-value heatmap__stat-value--peak">${peakDay.day}<sup>${ordinal(peakDay.day)}</sup> · ${formatAmount(peakDay.amount)}</span>
-        <span class="heatmap__stat-label">🔥 Peak Day</span>
+        <span class="heatmap__stat-label">🔥 PEAK DAY</span>
       </div>
     </div>
   ` : "";
 
   // Build cells + collect moon phase days for legend
   const moonDays = [];
+  const isFutureDay = (dk) => dk > todayDk;
   const cells = dailyData
     .map((d) => {
       const intensity = maxVal > 0 ? d.amount / safeMax : 0;
@@ -295,7 +307,9 @@ export function renderDailyHeatmap(dailyData, currentMonth, formatAmount, year, 
       const dk = `${monthKey}-${String(d.day).padStart(2, "0")}`;
       const tamilShort = getTamilDateShort(dk);
       const moon = getMoonPhase(dk);
+      const suba = getSubaMuhurtam(dk);
       const isToday = dk === todayDk;
+      const dayOfWeek = new Date(year, month - 1, d.day).getDay(); // 0=Sun, 6=Sat
 
       // Collect special moon days for legend
       if (moon.isSpecial) moonDays.push({ day: d.day, moon, isPast: dk < todayDk });
@@ -303,20 +317,52 @@ export function renderDailyHeatmap(dailyData, currentMonth, formatAmount, year, 
       // Build cell classes
       let cls = `heatmap__cell heatmap__cell--L${level} heatmap__cell--click`;
       if (isToday) cls += " heatmap__cell--today";
+      if (isFutureDay(dk)) cls += " heatmap__cell--future";
       if (moon.phase === "new") cls += " heatmap__cell--amavasai";
       else if (moon.phase === "full") cls += " heatmap__cell--pournami";
 
+      // Suba Muhurtam class
+      if (suba.level === "suba") cls += " heatmap__cell--suba";
+      else if (suba.level === "avoid") cls += " heatmap__cell--avoid";
+
+      // No-spend day marker (past days with zero spend = savings day!)
+      const isNoSpend = d.amount === 0 && !isFutureDay(dk) && !isToday;
+      if (isNoSpend) cls += " heatmap__cell--no-spend";
+
+      // Weekend classes
+      if (dayOfWeek === 0) cls += " heatmap__cell--sun";
+      else if (dayOfWeek === 6) cls += " heatmap__cell--sat";
+
       // Festival marker (sanitize type for safe CSS class injection)
       const events = eventMap ? eventMap.get(dk) : null;
-      let festDot = "";
+      let festBadge = "";
       if (events && events.length) {
         const t = (events[0].type || "festival").replace(/[^a-z-]/gi, "");
         cls += ` heatmap__cell--fest heatmap__cell--fest-${t}`;
-        festDot = `<i class="heatmap__fdot heatmap__fdot--${t}"></i>`;
+        // Show emoji badge for festivals instead of plain dot
+        const emoji = events[0].emoji || "🎯";
+        festBadge = `<span class="heatmap__fbadge heatmap__fbadge--${t}">${emoji}</span>`;
+      }
+
+      // Moon icon — positioned via CSS, separate element for proper control
+      let moonIcon = "";
+      if (moon.phase === "new") moonIcon = `<span class="heatmap__moon-icon" aria-hidden="true">🌑</span>`;
+      else if (moon.phase === "full") moonIcon = `<span class="heatmap__moon-icon" aria-hidden="true">🌕</span>`;
+
+      // Amount mini-label for high-spend days (L3+L4 only — dark bg = white text readable)
+      let amtLabel = "";
+      if (level >= 3 && d.amount > 0) {
+        const shortAmt = d.amount >= 10000 ? `${(d.amount / 1000).toFixed(0)}k`
+                       : d.amount >= 1000  ? `${(d.amount / 1000).toFixed(1).replace(/\.0$/, "")}k`
+                       : Math.round(d.amount);
+        amtLabel = `<span class="heatmap__amt">₹${shortAmt}</span>`;
       }
 
       const tips = [`${d.day} ${tamilShort}`];
       if (d.amount) tips.push(formatAmount(d.amount));
+      if (isNoSpend) tips.push("No spend ✓");
+      if (suba.isSuba) tips.push("சுபம் ✨");
+      if (suba.level === "avoid") tips.push("தவிர்க்கவும்");
       if (moon.isSpecial) tips.push(moon.nameEn);
       if (events?.length) tips.push(events[0].name);
       const tip = esc(tips.join(" · "));
@@ -325,7 +371,9 @@ export function renderDailyHeatmap(dailyData, currentMonth, formatAmount, year, 
         `<div class="${cls}" data-heatmap-day="${d.day}" style="--ci:${d.day}" title="${tip}" aria-label="${tip}" role="button" tabindex="0">` +
         `<span class="heatmap__num">${d.day}</span>` +
         `<span class="heatmap__tdate">${tamilShort}</span>` +
-        `${festDot}` +
+        `${amtLabel}` +
+        `${festBadge}` +
+        `${moonIcon}` +
         `</div>`
       );
     })
@@ -369,16 +417,22 @@ export function renderDailyHeatmap(dailyData, currentMonth, formatAmount, year, 
     }
   }
 
-  // Spend intensity scale
+  // Spend intensity scale + no-spend badge
+  const noSpendBadge = noSpendCount > 0 ? `<span class="heatmap__no-spend-badge">💚 ${noSpendCount} No-Spend Day${noSpendCount > 1 ? "s" : ""}</span>` : "";
   const scale = `
-    <div class="heatmap__scale">
-      <span>Less</span>
-      <i class="heatmap__scale-box heatmap__scale-box--0"></i>
-      <i class="heatmap__scale-box heatmap__scale-box--1"></i>
-      <i class="heatmap__scale-box heatmap__scale-box--2"></i>
-      <i class="heatmap__scale-box heatmap__scale-box--3"></i>
-      <i class="heatmap__scale-box heatmap__scale-box--4"></i>
-      <span>More</span>
+    <div class="heatmap__scale-row">
+      ${noSpendBadge}
+      <div class="heatmap__scale">
+        <span>Less</span>
+        <i class="heatmap__scale-box heatmap__scale-box--0"></i>
+        <i class="heatmap__scale-box heatmap__scale-box--1"></i>
+        <i class="heatmap__scale-box heatmap__scale-box--2"></i>
+        <i class="heatmap__scale-box heatmap__scale-box--3"></i>
+        <i class="heatmap__scale-box heatmap__scale-box--4"></i>
+        <span>More</span>
+        <i class="heatmap__scale-box heatmap__scale-box--nosave" title="No Spend Day"></i>
+        <span>₹0</span>
+      </div>
     </div>`;
 
   return `

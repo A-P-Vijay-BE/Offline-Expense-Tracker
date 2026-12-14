@@ -1,11 +1,15 @@
 // ── Tamil Calendar Engine (Fully Dynamic) ────────────────────────────────
 // Offline-first: All dates computed algorithmically. No hardcoded year limits.
 // Provides: Tamil month/date, Moon phases (Amavasai/Pournami/Ekadashi),
-//           Festivals & government holidays for TN.
+//           Festivals & government holidays for TN, Rahu Kalam / Yamagandam /
+//           Gulika Kalam (dynamic, based on actual sunrise/sunset for Chennai).
 //
 // Accuracy:
+// • Sunrise / Sunset      — ±1–2 min (NOAA solar position, Chennai 13.08°N)
+// • Rahu / Yama / Gulika  — Dynamic (8 planetary hours from actual sunrise)
+// • Moon phase & Thithi   — ±few hours (Meeus lunation algorithm, Ch. 49)
 // • Tamil month starts    — ±1 day (approximate solar ingress)
-// • Hindu lunar festivals — ±1 day (synodic month approximation)
+// • Hindu lunar festivals — matches Thithi (Meeus-accurate)
 // • Islamic festivals     — ±1–2 days (Hijri year projection)
 // • Easter / Good Friday  — Exact (Computus algorithm)
 // • Fixed-date holidays   — Exact
@@ -131,65 +135,296 @@ function _getTamilYearName(gregorianYear) {
   return names[index] || "";
 }
 
-// ── Moon Phase Engine ─────────────────────────────────────────────────────
+// ── Astronomical Engine (Fully Dynamic) ──────────────────────────────────
+//
+// All computations are algorithmic — no external API, no hardcoded tables.
+//
+// 1. SUNRISE / SUNSET — NOAA simplified solar position algorithm
+//    Accuracy: ±1–2 minutes for latitudes < 60° (excellent for India)
+//    Default location: Chennai, TN (13.0827°N, 80.2707°E, IST UTC+5:30)
+//
+// 2. MOON PHASE & THITHI — Jean Meeus lunation algorithm (Ch. 49)
+//    Computes actual new moon times to ±2 minutes accuracy
+//    Thithi derived from moon age within the actual lunation cycle
+//
+// 3. RAHU KALAM / YAMAGANDAM — Dynamic, based on actual sunrise/sunset
+//    Daytime divided into 8 planetary hours; slot varies by weekday
+//
+// ─────────────────────────────────────────────────────────────────────────
 
-// Reference new moon: Jan 29, 2025 12:36 UTC
-const REF_NEW_MOON = new Date(Date.UTC(2025, 0, 29, 12, 36, 0)).getTime();
-const SYNODIC_MONTH = 29.530588853; // days
-const SYNODIC_MS = SYNODIC_MONTH * 86400000;
+// Mean synodic month: 29.530588861 days (actual varies ±13 hours per lunation)
+const RAD = Math.PI / 180;
+
+// Default location — Chennai, Tamil Nadu
+const DEFAULT_LAT = 13.0827;
+const DEFAULT_LNG = 80.2707;
+const DEFAULT_TZ_OFFSET = 5.5; // IST = UTC+5:30
+
+// ── Julian Day Number ────────────────────────────────────────────────────
+
+function _julianDay(y, m, d) {
+  if (m <= 2) { y--; m += 12; }
+  const A = Math.floor(y / 100);
+  const B = 2 - A + Math.floor(A / 4);
+  return Math.floor(365.25 * (y + 4716)) + Math.floor(30.6001 * (m + 1)) + d + B - 1524.5;
+}
+
+// ── Sunrise / Sunset Calculator (NOAA / US Naval Observatory) ───────────
 
 /**
- * Get moon age in days (0 = New Moon, ~14.77 = Full Moon)
+ * Calculate sunrise & sunset times for a date and location.
+ * Algorithm: Simplified NOAA solar position (Ed Williams / US Naval Observatory).
  * @param {string} dateKey — "YYYY-MM-DD"
- * @returns {number} days since last new moon (0–29.53)
+ * @param {number} lat — latitude in degrees (default: Chennai)
+ * @param {number} lng — longitude in degrees (default: Chennai)
+ * @param {number} tzOffset — timezone offset in hours from UTC (default: 5.5 IST)
+ * @returns {{ sunrise: number, sunset: number }} — decimal hours in local time
+ */
+function _getSunTimes(dateKey, lat = DEFAULT_LAT, lng = DEFAULT_LNG, tzOffset = DEFAULT_TZ_OFFSET) {
+  const [y, m, d] = dateKey.split("-").map(Number);
+
+  // Day of year (1–366)
+  const N1 = Math.floor(275 * m / 9);
+  const N2 = Math.floor((m + 9) / 12);
+  const N3 = 1 + Math.floor((y - 4 * Math.floor(y / 4) + 2) / 3);
+  const dayOfYear = N1 - N2 * N3 + d - 30;
+
+  const lngHour = lng / 15;
+
+  function _calc(rising) {
+    const t = dayOfYear + ((rising ? 6 : 18) - lngHour) / 24;
+
+    // Sun's mean anomaly (degrees)
+    const M = 0.9856 * t - 3.289;
+
+    // Sun's true longitude (degrees)
+    let L = M + 1.916 * Math.sin(M * RAD) + 0.020 * Math.sin(2 * M * RAD) + 282.634;
+    L = ((L % 360) + 360) % 360;
+
+    // Right ascension (hours)
+    let RA = Math.atan(0.91764 * Math.tan(L * RAD)) / RAD;
+    RA = ((RA % 360) + 360) % 360;
+    RA += Math.floor(L / 90) * 90 - Math.floor(RA / 90) * 90;
+    RA /= 15;
+
+    // Sun's declination
+    const sinDec = 0.39782 * Math.sin(L * RAD);
+    const cosDec = Math.cos(Math.asin(sinDec));
+
+    // Hour angle for official sunrise/sunset (zenith 90.833°)
+    const cosH = (Math.cos(90.833 * RAD) - sinDec * Math.sin(lat * RAD))
+                 / (cosDec * Math.cos(lat * RAD));
+
+    if (cosH > 1 || cosH < -1) return null; // polar — no sunrise/sunset
+
+    const H = (rising ? (360 - Math.acos(cosH) / RAD) : (Math.acos(cosH) / RAD)) / 15;
+
+    // Local mean time → UTC → local
+    const T = H + RA - 0.06571 * t - 6.622;
+    return ((T - lngHour) % 24 + 24) % 24 + tzOffset;
+  }
+
+  const sunrise = _calc(true);
+  const sunset = _calc(false);
+
+  // Fallback for edge cases (polar regions, etc.)
+  return {
+    sunrise: sunrise != null ? sunrise : 6.0,
+    sunset:  sunset  != null ? sunset  : 18.0,
+  };
+}
+
+/** Cache for sunrise times — key: dateKey, value: { sunrise, sunset } */
+const _sunCache = new Map();
+const _MAX_SUN_CACHE = 60;
+
+function _getCachedSunTimes(dateKey) {
+  if (_sunCache.has(dateKey)) return _sunCache.get(dateKey);
+  if (_sunCache.size >= _MAX_SUN_CACHE) {
+    const oldest = _sunCache.keys().next().value;
+    _sunCache.delete(oldest);
+  }
+  const times = _getSunTimes(dateKey);
+  _sunCache.set(dateKey, times);
+  return times;
+}
+
+
+// ── Meeus New Moon Calculator ────────────────────────────────────────────
+
+/** Cache for new moon JDEs — key: lunation k, value: JDE */
+const _nmCache = new Map();
+const _MAX_NM_CACHE = 30;
+
+/**
+ * Compute JDE (Julian Ephemeris Day) of a New Moon.
+ * Jean Meeus, "Astronomical Algorithms" Ch. 49, Table 49.a.
+ * Accuracy: ±2 minutes (the first 15 correction terms).
+ *
+ * @param {number} k — lunation number (integer: 0 = ~Jan 6, 2000 new moon)
+ * @returns {number} JDE of the new moon
+ */
+function _newMoonJDE(k) {
+  if (_nmCache.has(k)) return _nmCache.get(k);
+  if (_nmCache.size >= _MAX_NM_CACHE) {
+    const oldest = _nmCache.keys().next().value;
+    _nmCache.delete(oldest);
+  }
+
+  const T  = k / 1236.85;
+  const T2 = T * T;
+  const T3 = T2 * T;
+  const T4 = T3 * T;
+
+  // Mean phase (JDE)
+  let JDE = 2451550.09766
+            + 29.530588861 * k
+            + 0.00015437 * T2
+            - 0.000000150 * T3
+            + 0.00000000073 * T4;
+
+  // Eccentricity of Earth's orbit
+  const E  = 1 - 0.002516 * T - 0.0000074 * T2;
+  const E2 = E * E;
+
+  // Fundamental arguments (degrees)
+  const M  =   2.5534 +  29.10535670  * k - 0.0000014 * T2 - 0.00000011  * T3;
+  const Mp = 201.5643 + 385.81693528  * k + 0.0107582 * T2 + 0.00001238  * T3 - 0.000000058 * T4;
+  const F  = 160.7108 + 390.67050284  * k - 0.0016118 * T2 - 0.00000227  * T3 + 0.000000011 * T4;
+  const Om = 124.7746 -   1.56375588  * k + 0.0020672 * T2 + 0.00000215  * T3;
+
+  // Planetary correction arguments (Table 49.c)
+  const A1  = 299.77 + 132.8475848 * k - 0.009173 * T2;
+
+  // ── Correction terms (Table 49.a — New Moon) ──────────────────────────
+  let corr = 0;
+  corr += -0.40720 *      Math.sin(Mp * RAD);
+  corr +=  0.17241 * E  * Math.sin(M  * RAD);
+  corr +=  0.01608 *      Math.sin(2 * Mp * RAD);
+  corr +=  0.01039 *      Math.sin(2 * F  * RAD);
+  corr +=  0.00739 * E  * Math.sin((Mp - M) * RAD);
+  corr += -0.00514 * E  * Math.sin((Mp + M) * RAD);
+  corr +=  0.00208 * E2 * Math.sin(2 * M * RAD);
+  corr += -0.00111 *      Math.sin((Mp - 2 * F) * RAD);
+  corr += -0.00057 *      Math.sin((Mp + 2 * F) * RAD);
+  corr +=  0.00056 * E  * Math.sin((2 * Mp + M) * RAD);
+  corr += -0.00042 *      Math.sin(3 * Mp * RAD);
+  corr +=  0.00042 * E  * Math.sin((M + 2 * F) * RAD);
+  corr +=  0.00038 * E  * Math.sin((M - 2 * F) * RAD);
+  corr += -0.00024 * E  * Math.sin((2 * Mp - M) * RAD);
+  corr += -0.00017 *      Math.sin(Om * RAD);
+
+  // Additional planetary correction (A1 term, largest of Table 49.c)
+  corr += 0.000325 * Math.sin(A1 * RAD);
+
+  JDE += corr;
+
+  _nmCache.set(k, JDE);
+  return JDE;
+}
+
+/**
+ * Find the lunation number (k) of the new moon just before a Julian Day.
+ * @param {number} jd — Julian Day
+ * @returns {number} integer k
+ */
+function _findLunationK(jd) {
+  // Approximate decimal year from JD
+  const year = 2000 + (jd - 2451545.0) / 365.25;
+  // Approximate k
+  let k = Math.floor((year - 2000) * 12.3685);
+  // Walk to find the new moon just before jd
+  let nmJDE = _newMoonJDE(k);
+  while (nmJDE > jd) { k--; nmJDE = _newMoonJDE(k); }
+  // Make sure the NEXT new moon is after jd
+  while (_newMoonJDE(k + 1) <= jd) { k++; }
+  return k;
+}
+
+
+// ── Moon Phase Engine (Meeus-based) ──────────────────────────────────────
+
+/**
+ * Get accurate moon age in days (0 = New Moon, ~14.77 = Full Moon)
+ * Uses Meeus new moon algorithm — accurate to ±0.01 days (~15 minutes).
+ * @param {string} dateKey — "YYYY-MM-DD"
+ * @returns {number} days since last new moon (0–~29.8)
  */
 export function getMoonAge(dateKey) {
   const [y, m, d] = dateKey.split("-").map(Number);
-  const target = new Date(y, m - 1, d, 12, 0, 0).getTime();
-  const age = ((target - REF_NEW_MOON) % SYNODIC_MS + SYNODIC_MS) % SYNODIC_MS;
-  return age / 86400000;
+  const jd = _julianDay(y, m, d) + 0.5; // noon local ≈ 7:00 UTC for IST
+  const k = _findLunationK(jd);
+  return jd - _newMoonJDE(k);
+}
+
+/**
+ * Get the actual synodic month length for the current lunation.
+ * Used internally for precise thithi calculation.
+ * @param {string} dateKey
+ * @returns {{ age: number, synodicMonth: number }}
+ */
+function _getMoonAgeDetailed(dateKey) {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  const jd = _julianDay(y, m, d) + 0.5;
+  const k = _findLunationK(jd);
+  const prevNM = _newMoonJDE(k);
+  const nextNM = _newMoonJDE(k + 1);
+  return {
+    age: jd - prevNM,
+    synodicMonth: nextNM - prevNM,
+  };
 }
 
 /**
  * Get the moon phase info for a date.
+ * Uses Meeus-accurate moon age for precise phase detection.
  * @param {string} dateKey — "YYYY-MM-DD"
  * @returns {{ phase: string, emoji: string, nameTA: string, nameEn: string, isSpecial: boolean }}
  */
 export function getMoonPhase(dateKey) {
-  const age = getMoonAge(dateKey);
+  const { age, synodicMonth } = _getMoonAgeDetailed(dateKey);
+  const half = synodicMonth / 2;
 
-  if (age < 1 || age > SYNODIC_MONTH - 1) {
+  // New moon: within 1 day of lunation start/end
+  if (age < 1 || age > synodicMonth - 1) {
     return { phase: "new", emoji: "🌑", nameTA: "அமாவாசை", nameEn: "Amavasai", isSpecial: true };
   }
-  if (age >= 13.77 && age <= 15.77) {
+  // Full moon: within 1 day of the midpoint
+  if (age >= half - 1 && age <= half + 1) {
     return { phase: "full", emoji: "🌕", nameTA: "பௌர்ணமி", nameEn: "Pournami", isSpecial: true };
   }
-  if (age < 7.38) {
+  // Quarters based on actual synodic month
+  const q1 = synodicMonth / 4;
+  const q3 = synodicMonth * 3 / 4;
+  if (age < q1) {
     return { phase: "waxing-crescent", emoji: "🌒", nameTA: "வளர்பிறை", nameEn: "Waxing Crescent", isSpecial: false };
   }
-  if (age < 11.07) {
+  if (age < half - 1) {
     return { phase: "first-quarter", emoji: "🌓", nameTA: "வளர்பிறை அரை", nameEn: "First Quarter", isSpecial: false };
   }
-  if (age < 13.77) {
+  if (age < half + 1) {
     return { phase: "waxing-gibbous", emoji: "🌔", nameTA: "வளர்பிறை முக்கால்", nameEn: "Waxing Gibbous", isSpecial: false };
   }
-  if (age < 22.15) {
+  if (age < q3) {
     return { phase: "waning-gibbous", emoji: "🌖", nameTA: "தேய்பிறை முக்கால்", nameEn: "Waning Gibbous", isSpecial: false };
   }
-  if (age < 25.84) {
+  if (age < synodicMonth - 1) {
     return { phase: "last-quarter", emoji: "🌗", nameTA: "தேய்பிறை அரை", nameEn: "Last Quarter", isSpecial: false };
   }
   return { phase: "waning-crescent", emoji: "🌘", nameTA: "தேய்பிறை", nameEn: "Waning Crescent", isSpecial: false };
 }
 
 /**
- * Get Thithi (lunar day) — important for Tamil panchang
+ * Get Thithi (lunar day) — important for Tamil panchang.
+ * Uses Meeus-accurate moon age and actual synodic month length
+ * for the current lunation — matches real panchangam to ±a few hours.
  * @param {string} dateKey
  * @returns {{ thithi: number, paksha: "shukla"|"krishna", pakshaTA: string, name: string, dayInPaksha: number, isEkadashi: boolean, isPradosham: boolean, isChaturthi: boolean }}
  */
 export function getThithi(dateKey) {
-  const age = getMoonAge(dateKey);
-  const thithiAngle = age / SYNODIC_MONTH * 30;
+  const { age, synodicMonth } = _getMoonAgeDetailed(dateKey);
+  // Each thithi = 1/30th of the actual synodic month
+  const thithiAngle = (age / synodicMonth) * 30;
   const thithiNum = Math.floor(thithiAngle) + 1;
 
   const paksha = thithiNum <= 15 ? "shukla" : "krishna";
@@ -245,10 +480,10 @@ function _findPhase(phase, from, to) {
 
   while (d <= end) {
     const dk = _dk(d);
-    const age = getMoonAge(dk);
+    const { age, synodicMonth } = _getMoonAgeDetailed(dk);
     const dist = phase === "new"
-      ? Math.min(age, SYNODIC_MONTH - age)   // distance from age 0
-      : Math.abs(age - SYNODIC_MONTH / 2);   // distance from full moon
+      ? Math.min(age, synodicMonth - age)   // distance from age 0
+      : Math.abs(age - synodicMonth / 2);   // distance from full moon
     if (dist < bestDist && dist < 1.5) {
       bestDist = dist;
       bestDk = dk;
@@ -544,19 +779,168 @@ export function getEventsForMonth(monthKey) {
   return map;
 }
 
+// ── Suba Muhurtam & Rahu Kalam ──────────────────────────────────────────
+
+// ── Time Formatting Helper ──────────────────────────────────────────────
+
+/**
+ * Format decimal hours to "h:mm AM/PM" string
+ * @param {number} hours — e.g. 6.25 → "6:15 AM", 16.5 → "4:30 PM"
+ * @returns {string}
+ */
+function _formatTime(hours) {
+  hours = ((hours % 24) + 24) % 24;
+  const h = Math.floor(hours);
+  const min = Math.round((hours - h) * 60);
+  const ampm = h >= 12 ? "PM" : "AM";
+  const h12 = h === 0 ? 12 : h > 12 ? h - 12 : h;
+  return `${h12}:${String(min).padStart(2, "0")} ${ampm}`;
+}
+
+// ── Planetary Hour Slots (1-indexed from sunrise) ───────────────────────
+//
+// Traditional Tamil Panchang: divide daytime (sunrise → sunset) into
+// 8 equal "planetary hours." Each weekday assigns a specific slot
+// to Rahu Kalam, Yamagandam, and Gulika Kalam.
+//
+// Mnemonic for Rahu: "Mother Saw Father Wearing The Turban Smartly"
+//   Mo=2, Sa=3, Fr=4, We=5, Th=6, Tu=7, Su=8
+
+// Index: [Sun, Mon, Tue, Wed, Thu, Fri, Sat]
+const RAHU_SLOTS   = [8, 2, 7, 5, 6, 4, 3];
+const YAMA_SLOTS   = [5, 4, 3, 2, 1, 7, 6];
+const GULIKA_SLOTS = [7, 6, 5, 4, 3, 2, 1];
+
+/**
+ * Compute a planetary hour window for a given date and slot.
+ * @param {string} dateKey — "YYYY-MM-DD"
+ * @param {number} slot — 1-indexed planetary hour (1–8)
+ * @returns {{ from: string, to: string, fromHours: number, toHours: number }}
+ */
+function _getPlanetarySlot(dateKey, slot) {
+  const sun = _getCachedSunTimes(dateKey);
+  const dayLength = sun.sunset - sun.sunrise;
+  const slotDuration = dayLength / 8;
+  const from = sun.sunrise + (slot - 1) * slotDuration;
+  const to = from + slotDuration;
+  return { from: _formatTime(from), to: _formatTime(to), fromHours: from, toHours: to };
+}
+
+/**
+ * Rahu Kalam — DYNAMIC, calculated from actual sunrise/sunset.
+ * Based on traditional Tamil Panchang planetary hour system.
+ * Location: Chennai (13.0827°N, 80.2707°E).
+ *
+ * @param {string} dateKey — "YYYY-MM-DD"
+ * @returns {{ from: string, to: string, fromHours: number, toHours: number, labelTA: string }}
+ */
+export function getRahuKalam(dateKey) {
+  const d = new Date(dateKey + "T00:00:00");
+  const slot = RAHU_SLOTS[d.getDay()];
+  const times = _getPlanetarySlot(dateKey, slot);
+  return { ...times, labelTA: "ராகு காலம்" };
+}
+
+/**
+ * Yamagandam — DYNAMIC, calculated from actual sunrise/sunset.
+ * @param {string} dateKey — "YYYY-MM-DD"
+ * @returns {{ from: string, to: string, fromHours: number, toHours: number, labelTA: string }}
+ */
+export function getYamagandam(dateKey) {
+  const d = new Date(dateKey + "T00:00:00");
+  const slot = YAMA_SLOTS[d.getDay()];
+  const times = _getPlanetarySlot(dateKey, slot);
+  return { ...times, labelTA: "எமகண்டம்" };
+}
+
+/**
+ * Gulika Kalam — DYNAMIC, calculated from actual sunrise/sunset.
+ * @param {string} dateKey — "YYYY-MM-DD"
+ * @returns {{ from: string, to: string, fromHours: number, toHours: number, labelTA: string }}
+ */
+export function getGulikaKalam(dateKey) {
+  const d = new Date(dateKey + "T00:00:00");
+  const slot = GULIKA_SLOTS[d.getDay()];
+  const times = _getPlanetarySlot(dateKey, slot);
+  return { ...times, labelTA: "குளிகை காலம்" };
+}
+
+/**
+ * Check if a day is auspicious (Suba Muhurtam / Suba Dinam).
+ * Based on thithi — certain lunar days are traditionally considered auspicious
+ * for starting new ventures, purchases, travel, etc.
+ *
+ * Auspicious thithis: 2 (Dwitiya), 3 (Tritiya), 5 (Panchami), 7 (Saptami),
+ *   10 (Dashami), 11 (Ekadashi), 13 (Trayodashi), 15-Shukla (Pournami)
+ *
+ * Inauspicious thithis: 4 (Chaturthi), 6 (Shashthi), 8 (Ashtami),
+ *   9 (Navami), 12 (Dwadashi), 14 (Chaturdashi), 15-Krishna (Amavasai)
+ *
+ * @param {string} dateKey — "YYYY-MM-DD"
+ * @returns {{ isSuba: boolean, level: "suba"|"neutral"|"avoid", labelTA: string, reason: string }}
+ */
+export function getSubaMuhurtam(dateKey) {
+  const th = getThithi(dateKey);
+  const moon = getMoonPhase(dateKey);
+  const dip = th.dayInPaksha;
+
+  // Amavasai — always avoid
+  if (moon.phase === "new") {
+    return { isSuba: false, level: "avoid", labelTA: "அமாவாசை — தவிர்க்கவும்", reason: "Amavasai" };
+  }
+
+  // Pournami — auspicious
+  if (moon.phase === "full") {
+    return { isSuba: true, level: "suba", labelTA: "பௌர்ணமி — சுபம்", reason: "Pournami" };
+  }
+
+  // Auspicious thithis
+  const subaThithis = [2, 3, 5, 7, 10, 11, 13];
+  if (subaThithis.includes(dip)) {
+    // Shukla paksha auspicious thithis are even stronger
+    const strong = th.paksha === "shukla";
+    return {
+      isSuba: true,
+      level: "suba",
+      labelTA: strong ? `${th.name} — சுப திதி ✨` : `${th.name} — சுபம்`,
+      reason: th.name,
+    };
+  }
+
+  // Inauspicious thithis
+  const avoidThithis = [4, 8, 9, 14];
+  if (avoidThithis.includes(dip)) {
+    return { isSuba: false, level: "avoid", labelTA: `${th.name} — தவிர்க்கவும்`, reason: th.name };
+  }
+
+  // Neutral (6, 12, etc.)
+  return { isSuba: false, level: "neutral", labelTA: `${th.name}`, reason: th.name };
+}
+
+
 // ── Combined Day Info ────────────────────────────────────────────────────
 
 /**
  * Get all Tamil calendar info for a single day.
+ * All times are dynamically computed — Rahu Kalam, Yamagandam, and
+ * Gulika Kalam use actual sunrise/sunset for Chennai, TN.
+ *
  * @param {string} dateKey — "YYYY-MM-DD"
- * @returns {{ tamilDate: object|null, moon: object, thithi: object, events: CalendarEvent[] }}
+ * @returns {{ tamilDate: object|null, moon: object, thithi: object, events: CalendarEvent[], suba: object, rahuKalam: object, yamagandam: object, gulikaKalam: object, sunrise: string, sunset: string }}
  */
 export function getDayInfo(dateKey) {
+  const sun = _getCachedSunTimes(dateKey);
   return {
     tamilDate: getTamilDate(dateKey),
     moon: getMoonPhase(dateKey),
     thithi: getThithi(dateKey),
     events: getEventsForDate(dateKey),
+    suba: getSubaMuhurtam(dateKey),
+    rahuKalam: getRahuKalam(dateKey),
+    yamagandam: getYamagandam(dateKey),
+    gulikaKalam: getGulikaKalam(dateKey),
+    sunrise: _formatTime(sun.sunrise),
+    sunset: _formatTime(sun.sunset),
   };
 }
 

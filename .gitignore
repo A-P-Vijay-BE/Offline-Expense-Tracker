@@ -56,3 +56,8 @@ coverage/
 .cache/
 .parcel-cache/
 .turbo/
+
+# Push notification setup (WIP / contains secrets)
+PUSH-SETUP.md
+cloudflare-worker/
+src/push-manager.js

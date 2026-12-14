@@ -177,6 +177,16 @@ function detectPaymentMethod(text) {
   return matched?.value || "Not specified";
 }
 
+const PRIVATE_MARKERS = /\b(private|🔒|rahasyam|ragasiyam|rahasiyam|personal)\b/gi;
+
+function detectPrivate(text) {
+  return PRIVATE_MARKERS.test(text);
+}
+
+function stripPrivateMarkers(text) {
+  return text.replace(PRIVATE_MARKERS, "").replace(/\s{2,}/g, " ").trim();
+}
+
 export function parseExpense(text) {
   const rawText = String(text || "").trim();
   const amount = detectAmount(rawText);
@@ -192,6 +202,8 @@ export function parseExpense(text) {
     };
   }
 
+  const isPrivate = detectPrivate(rawText);
+  const cleanText = isPrivate ? stripPrivateMarkers(rawText) : rawText;
   const type = detectType(rawText);
   const date = parseDate(rawText);
 
@@ -199,9 +211,10 @@ export function parseExpense(text) {
     valid: true,
     amount,
     type,
+    isPrivate,
     category: detectCategory(rawText, type),
     paymentMethod: detectPaymentMethod(rawText),
-    description: rawText,
+    description: cleanText,
     dateKey: localDateKey(date),
     occurredAt: date.toISOString()
   };

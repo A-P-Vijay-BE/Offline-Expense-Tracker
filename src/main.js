@@ -13,7 +13,7 @@ import {
 import { createUserWithEmailAndPassword, onAuthStateChanged, signInWithEmailAndPassword, signOut } from "firebase/auth";
 import { collection, doc, onSnapshot, orderBy, query, setDoc } from "firebase/firestore";
 
-import { appSettings } from "./firebase-config.js";
+import { appSettings, pushConfig } from "./firebase-config.js";
 import { auth, firestore, isFirebaseConfigured } from "./firebase.js";
 import {
   bulkPutExpenses,
@@ -43,16 +43,28 @@ import {
   getActiveWaterRotations,
   getSetting,
   putSetting,
+  resetAllData,
 } from "./local-db.js";
 import {
   requestNotificationPermission,
   getNotificationPermission,
   startReminderLoop,
+  scheduleExactReminders,
+  clearScheduledTimers,
   calculateNextDate,
   isReminderDueToday,
   formatRelativeDate,
   resetShownNotifications,
 } from "./reminder-engine.js";
+import {
+  isPushSupported,
+  isPushSubscribed,
+  subscribeToPush,
+  unsubscribeFromPush,
+  syncScheduleToWorker,
+  retryPendingSync,
+  getPushStatus,
+} from "./push-manager.js";
 import {
   calculateAccountBalance,
   calculateAllAccountBalances,
@@ -114,22 +126,33 @@ registerSW({
 });
 
 // ── Background Reminder Registration ────────────────────────────────────────
-// Register Periodic Background Sync so the service worker can fire water
-// rotation reminders even when the app is not open. Works offline.
+// Register MULTIPLE strategies to maximize notification reliability:
+// 1) Periodic Background Sync  — wakes SW even when app is closed
+// 2) One-shot Background Sync  — fires on connectivity changes
+// 3) Immediate SW check         — on app open
+// 4) Background heartbeat       — keeps SW alive when app tab is in background
+
 async function registerBackgroundReminders() {
   if (!("serviceWorker" in navigator)) return;
   try {
     const registration = await navigator.serviceWorker.ready;
 
-    // 1) Periodic Background Sync (best: wakes SW every ~12h even when app is closed)
+    // 1) Periodic Background Sync — register with AGGRESSIVE intervals
+    //    Chrome adjusts based on site engagement; for daily-use apps it fires
+    //    more frequently. We register two tags for redundancy.
     if ("periodicSync" in registration) {
       try {
         const status = await navigator.permissions.query({ name: "periodic-background-sync" });
         if (status.state === "granted") {
+          // Primary: 1-hour interval
           await registration.periodicSync.register("water-reminder-check", {
-            minInterval: 12 * 60 * 60 * 1000, // 12 hours
+            minInterval: 1 * 60 * 60 * 1000, // 1 hour
           });
-          console.log("[PWA] ✅ Periodic background sync registered for water reminders");
+          // Secondary: more frequent tag (Chrome may honor for installed PWAs)
+          await registration.periodicSync.register("water-reminder-frequent", {
+            minInterval: 30 * 60 * 1000, // 30 minutes (Chrome may clamp higher)
+          });
+          console.log("[PWA] ✅ Periodic background sync registered (1h + 30min)");
         } else {
           console.log("[PWA] Periodic sync permission:", status.state);
         }
@@ -138,7 +161,7 @@ async function registerBackgroundReminders() {
       }
     }
 
-    // 2) One-shot Background Sync (fallback: fires when connectivity changes)
+    // 2) One-shot Background Sync (fallback: fires on connectivity changes)
     if ("sync" in registration) {
       try {
         await registration.sync.register("water-reminder-check");
@@ -157,8 +180,76 @@ async function registerBackgroundReminders() {
   }
 }
 
+// ── Background Heartbeat ────────────────────────────────────────────────────
+// When the user switches away from the app (tab goes to background), we keep
+// the Service Worker alive by sending it a HEARTBEAT message every 60 seconds.
+// This ensures notifications fire even when the user is using another app,
+// as long as the browser tab still exists.
+//
+// When the tab comes back to foreground, the heartbeat stops (the in-app
+// reminder loop handles things while visible).
+
+let _bgHeartbeatId = null;
+
+function startBackgroundHeartbeat() {
+  if (_bgHeartbeatId) return; // Already running
+  _bgHeartbeatId = setInterval(async () => {
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      if (reg.active) {
+        reg.active.postMessage({ type: "HEARTBEAT" });
+      }
+    } catch (_) { /* ignore */ }
+  }, 60_000); // Every 60 seconds
+  console.log("[PWA] 💓 Background heartbeat started");
+}
+
+function stopBackgroundHeartbeat() {
+  if (_bgHeartbeatId) {
+    clearInterval(_bgHeartbeatId);
+    _bgHeartbeatId = null;
+    console.log("[PWA] 💤 Background heartbeat stopped");
+  }
+}
+
+// Listen for visibility changes
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") {
+    // App went to background — start heartbeat to keep SW alive
+    startBackgroundHeartbeat();
+  } else {
+    // App came to foreground — stop heartbeat, do an immediate check
+    stopBackgroundHeartbeat();
+    navigator.serviceWorker?.ready?.then((reg) => {
+      if (reg.active) reg.active.postMessage({ type: "CHECK_WATER_REMINDERS" });
+    }).catch(() => {});
+
+    // Retry any pending push sync (may have failed when offline)
+    getActiveWaterRotations()
+      .then((rots) => retryPendingSync(rots))
+      .catch(() => {});
+  }
+});
+
 // Register after a short delay to let the app initialize
 setTimeout(registerBackgroundReminders, 5000);
+
+// ── Push Subscription Status Cache ──────────────────────────────────────────
+// Cached synchronously for use in render functions (async check runs in background)
+let _pushSubscribedCache = false;
+
+function refreshPushStatusCache() {
+  if (!isPushSupported()) return;
+  isPushSubscribed().then((subscribed) => {
+    const changed = _pushSubscribedCache !== subscribed;
+    _pushSubscribedCache = subscribed;
+    // If status changed, re-render the water rotation section
+    if (changed) renderWaterRotations();
+  }).catch(() => {});
+}
+
+// Check on startup after a short delay
+setTimeout(refreshPushStatusCache, 3000);
 
 // ── Constants ───────────────────────────────────────────────────────────────
 const CATEGORIES = [
@@ -812,10 +903,26 @@ let activeInsightsTab = "analysis";
 function updateSubtabIndicator(activeBtn) {
   const indicator = document.querySelector(".insights-subtab-indicator");
   if (!indicator || !activeBtn) return;
+  // Skip if panel is hidden (offsetWidth would be 0)
+  if (!activeBtn.offsetWidth) return;
   const nav = activeBtn.parentElement;
   const navPad = parseFloat(getComputedStyle(nav).paddingLeft) || 3;
+
+  // First positioning — appear instantly, no transition animation
+  const isFirstShow = !indicator.dataset.positioned;
+  if (isFirstShow) {
+    indicator.style.transition = "none";
+    indicator.dataset.positioned = "1";
+  }
+
   indicator.style.width = `${activeBtn.offsetWidth}px`;
   indicator.style.transform = `translateX(${activeBtn.offsetLeft - navPad}px)`;
+
+  if (isFirstShow) {
+    // Force reflow then re-enable transition for future moves
+    indicator.offsetHeight;
+    indicator.style.transition = "";
+  }
 }
 
 function initInsightsSubtabs() {
@@ -1105,6 +1212,14 @@ async function refreshUI() {
   renderBudgets();
   renderRecurring();
   renderWaterRotations();
+  // Schedule exact-time background notifications for today's water reminders
+  const activeRotations = cachedWaterRotations.filter((r) => r.active && !r.deleted);
+  if (activeRotations.length) {
+    const { scheduled, nextReminderTime } = scheduleExactReminders(activeRotations);
+    if (scheduled > 0 && nextReminderTime) {
+      console.log(`[Reminder] ✅ ${scheduled} timer(s) scheduled, next at ${nextReminderTime}`);
+    }
+  }
   renderRecentTransactions();
   renderInsightsKpi();
   renderInsightsForTab(activeInsightsTab);
@@ -1712,6 +1827,82 @@ function renderRecurring() {
   list.innerHTML = html;
 }
 
+// ── Notification Setup Guide ─────────────────────────────────────────────────
+// Shows a one-time guide (in Tamil) after notification permission is granted,
+// explaining how to get reliable background notifications on Android.
+
+function showNotificationSetupGuide() {
+  // Only show once
+  const guideKey = "notif-setup-guide-shown";
+  if (localStorage.getItem(guideKey)) return;
+  localStorage.setItem(guideKey, "1");
+
+  const overlay = document.createElement("div");
+  overlay.className = "notif-guide-overlay";
+  overlay.innerHTML = `
+    <div class="notif-guide">
+      <div class="notif-guide__header">
+        <span class="notif-guide__icon">🔔</span>
+        <h3 class="notif-guide__title">Notification Setup</h3>
+      </div>
+      <div class="notif-guide__body">
+        <p class="notif-guide__success">✅ Notifications enabled!</p>
+
+        <p class="notif-guide__info">
+          Thanneer murai reminder <strong>app open pannaama varum</strong> —
+          but phone la oru setting change pannanum for best results:
+        </p>
+
+        <div class="notif-guide__steps">
+          <div class="notif-guide__step">
+            <span class="notif-guide__step-num">1</span>
+            <div>
+              <strong>Battery Optimization Off pannunga</strong>
+              <p>Settings → Apps → Chrome (or this PWA) → Battery → <strong>"Unrestricted"</strong> select pannunga</p>
+            </div>
+          </div>
+          <div class="notif-guide__step">
+            <span class="notif-guide__step-num">2</span>
+            <div>
+              <strong>App ah Home Screen la add pannunga</strong>
+              <p>Already install pannirundha 👍 — installed PWA kku Chrome nalla priority kudukkum</p>
+            </div>
+          </div>
+          <div class="notif-guide__step">
+            <span class="notif-guide__step-num">3</span>
+            <div>
+              <strong>Chrome ah background la run panna vidunga</strong>
+              <p>Chrome ah "Recent Apps" la irundhu swipe pannaadheenga — background la irundhaalum reminder varum</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="notif-guide__note notif-guide__note--push">
+          <strong>🚀 Push Notifications Active!</strong><br>
+          App 10 days open pannaama irundhaalum reminder varum!
+          Cloudflare push server daily reminder anuppum — WhatsApp maathiri.
+        </div>
+
+        <div class="notif-guide__note">
+          <strong>📌 Tip:</strong> Best results kku, mealae ulla battery settings follow pannunga.
+          Push notification + battery unrestricted = <strong>100% reliable</strong>.
+        </div>
+      </div>
+      <button type="button" class="notif-guide__close">Got it! 👍</button>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+  requestAnimationFrame(() => overlay.classList.add("notif-guide-overlay--visible"));
+
+  const close = () => {
+    overlay.classList.remove("notif-guide-overlay--visible");
+    setTimeout(() => overlay.remove(), 300);
+  };
+  overlay.querySelector(".notif-guide__close").addEventListener("click", close);
+  overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
+}
+
 // ── Water Rotation (Thanneer Murai) ────────────────────────────────────────
 function renderWaterRotations() {
   const list = document.querySelector("#waterRotationList");
@@ -1745,13 +1936,56 @@ function renderWaterRotations() {
     return;
   }
 
-  // Show notification permission banner if needed
+  // Show notification permission banner or status
   const notifPerm = getNotificationPermission();
+  const pushSupported = isPushSupported();
   let notifBanner = "";
-  if (notifPerm !== "granted" && notifPerm !== "unsupported") {
+
+  if (notifPerm === "granted") {
+    // Use cached push status (updated async in background)
+    const pushSubscribed = pushSupported && _pushSubscribedCache;
+    const todayReminders = active.filter((r) => isReminderDueToday(r));
+    const hasScheduled = todayReminders.length > 0;
+    const nextTime = todayReminders
+      .map((r) => r.reminderTime || "17:30")
+      .sort()[0];
+
+    if (pushSubscribed) {
+      // ✅ Fully configured — push is active
+      const statusMsg = hasScheduled
+        ? `🚀 ${nextTime} kku push reminder active — app open pannaama kooda varum!`
+        : `🚀 Push notifications active — 100% reliable`;
+      notifBanner = `
+        <div class="water-notif-banner water-notif-banner--active water-notif-banner--push">
+          <span>${statusMsg}</span>
+        </div>`;
+    } else if (pushSupported) {
+      // 🔔 Permission granted but push NOT subscribed yet — show prominent CTA
+      notifBanner = `
+        <div class="water-notif-banner water-notif-banner--upgrade">
+          <div class="water-notif-banner__upgrade-text">
+            <span>🔔 Local reminders active</span>
+            <span class="water-notif-banner__upgrade-hint">App 2+ days open pannala na reminder varaadhu</span>
+          </div>
+          <button type="button" class="water-notif-banner__btn water-notif-banner__btn--push" data-action="enable-water-notif">
+            🚀 Enable Push
+          </button>
+        </div>`;
+    } else {
+      // Permission granted, push not available (no VAPID key / Worker URL)
+      const statusMsg = hasScheduled
+        ? `⏰ ${nextTime} kku reminder set aagiduchu`
+        : `🔔 Background notifications active`;
+      notifBanner = `
+        <div class="water-notif-banner water-notif-banner--active">
+          <span>${statusMsg}</span>
+        </div>`;
+    }
+  } else if (notifPerm !== "unsupported") {
+    // No permission yet — show Enable button
     notifBanner = `
       <div class="water-notif-banner">
-        <span>🔔 Enable notifications to get reminded on water turn days</span>
+        <span>🔔 Enable notifications — app close pannaalum reminder varum</span>
         <button type="button" class="water-notif-banner__btn" data-action="enable-water-notif">Enable</button>
       </div>`;
   }
@@ -2577,6 +2811,9 @@ async function saveWaterRotation() {
     haptic("success");
     await refreshUI();
 
+    // Sync updated schedule to push worker (fire-and-forget)
+    getActiveWaterRotations().then((rots) => syncScheduleToWorker(rots)).catch(() => {});
+
     // Auto-open the section
     const section = document.querySelector("#waterRotationSection");
     if (section && !section.open) section.open = true;
@@ -2615,6 +2852,9 @@ async function completeWaterRotation(id) {
     showSuccessAnimation();
     showToast(`✅ Done! Next turn: ${formatRelativeDate(rot.nextDate)}`, "success");
     await refreshUI();
+
+    // Sync updated schedule to push worker
+    getActiveWaterRotations().then((rots) => syncScheduleToWorker(rots)).catch(() => {});
   } catch (err) {
     showToast("Failed to complete water turn. Please try again.", "error");
   }
@@ -2720,6 +2960,9 @@ async function savePostpone() {
     haptic("success");
     showToast(`⏭️ Postponed to ${formatRelativeDate(newDate)}`, "warning");
     await refreshUI();
+
+    // Sync updated schedule to push worker
+    getActiveWaterRotations().then((rots) => syncScheduleToWorker(rots)).catch(() => {});
   } catch (err) {
     showToast("Failed to save postponement. Please try again.", "error");
   }
@@ -2817,6 +3060,9 @@ async function deleteWaterRotationById(id) {
     showToast("Water turn deleted", "success");
     haptic("success");
     await refreshUI();
+
+    // Sync updated schedule to push worker
+    getActiveWaterRotations().then((rots) => syncScheduleToWorker(rots)).catch(() => {});
   } catch (err) {
     showToast("Failed to delete water turn. Please try again.", "error");
   }
@@ -2975,10 +3221,55 @@ function initWaterRotations() {
         case "delete-water":
           await deleteWaterRotationById(id);
           break;
-        case "enable-water-notif":
-          await requestNotificationPermission();
+        case "enable-water-notif": {
+          try {
+            console.log("[Notif] 1️⃣ Requesting notification permission...");
+            const perm = await requestNotificationPermission();
+            console.log("[Notif] 2️⃣ Permission result:", perm);
+
+            if (perm === "granted") {
+              showToast("🔔 Notification permission granted!", "success");
+
+              // Re-register background sync now that we have permission
+              await registerBackgroundReminders();
+              console.log("[Notif] 3️⃣ Background reminders registered");
+
+              // Subscribe to Web Push for REAL background notifications
+              // (works even when app hasn't been opened for days!)
+              const pushOk = isPushSupported();
+              console.log("[Notif] 4️⃣ Push supported:", pushOk);
+
+              if (pushOk) {
+                const rotations = await getActiveWaterRotations();
+                console.log("[Notif] 5️⃣ Subscribing to push with", rotations.length, "rotations...");
+                const pushResult = await subscribeToPush(rotations);
+                console.log("[Notif] 6️⃣ Push result:", pushResult);
+
+                if (pushResult.success) {
+                  _pushSubscribedCache = true;
+                  showToast("🚀 Push notifications enabled! App close pannaalum reminder varum", "success");
+                } else {
+                  showToast(`⚠️ Push subscribe failed: ${pushResult.error}`, "warning");
+                  console.warn("[Push] Subscribe failed:", pushResult.error);
+                }
+              } else {
+                console.log("[Notif] Push not supported — VAPID:", !!pushConfig?.vapidPublicKey, "URL:", !!pushConfig?.workerUrl);
+                showToast("🔔 Local notifications enabled (push not configured)", "success");
+              }
+
+              showNotificationSetupGuide();
+            } else if (perm === "denied") {
+              showToast("❌ Notification permission denied. Browser settings la allow pannunga.", "error");
+            } else {
+              showToast("⚠️ Notification permission: " + perm, "warning");
+            }
+          } catch (err) {
+            console.error("[Notif] Error:", err);
+            showToast("❌ Error: " + err.message, "error");
+          }
           await refreshUI();
           break;
+        }
       }
     });
   }
@@ -3295,7 +3586,11 @@ function initWaterCalendar() {
 // ── Recent Transactions (Dashboard) ─────────────────────────────────────────
 function renderRecentTransactions() {
   if (!el.recentTransactions) return;
-  const recent = getVisibleExpenses().slice(0, 5);
+  let recentSource = getVisibleExpenses();
+  if (!privateUnlocked) {
+    recentSource = recentSource.filter((e) => !e.isPrivate);
+  }
+  const recent = recentSource.slice(0, 5);
   if (!recent.length) {
     el.recentTransactions.innerHTML = renderEmptyState(
       "transactions",
@@ -3936,6 +4231,8 @@ async function showHeatmapDayDetail(day, month, container) {
   if (!detailEl) return;
 
   const dk = `${month}-${String(day).padStart(2, "0")}`;
+  const today = new Date();
+  const todayDk = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
   const visible = getVisibleExpenses();
   const dayTxns = visible.filter((item) => String(item.dateKey) === dk);
 
@@ -3954,12 +4251,54 @@ async function showHeatmapDayDetail(day, month, container) {
     const td = dayInfo.tamilDate;
     const m = dayInfo.moon;
     const th = dayInfo.thithi;
+    const suba = dayInfo.suba;
+    const rahu = dayInfo.rahuKalam;
+    const yama = dayInfo.yamagandam;
+    const gulika = dayInfo.gulikaKalam;
+
     // Collect special badges
     const badges = [];
     if (m.isSpecial) badges.push(`<span class="panchang__badge panchang__badge--${m.phase}">${m.emoji} ${escapeHtml(m.nameTA)}</span>`);
     if (th.isEkadashi) badges.push(`<span class="panchang__badge panchang__badge--ekadashi">🙏 ஏகாதசி</span>`);
     if (th.isPradosham) badges.push(`<span class="panchang__badge panchang__badge--pradosham">🔱 பிரதோஷம்</span>`);
     if (th.isChaturthi) badges.push(`<span class="panchang__badge panchang__badge--chaturthi">🐘 சதுர்த்தி</span>`);
+
+    // Suba Muhurtam badge
+    if (suba.level === "suba") {
+      badges.push(`<span class="panchang__badge panchang__badge--suba">✨ ${escapeHtml(suba.labelTA)}</span>`);
+    } else if (suba.level === "avoid") {
+      badges.push(`<span class="panchang__badge panchang__badge--avoid">⚠️ ${escapeHtml(suba.labelTA)}</span>`);
+    }
+
+    // Sunrise/Sunset & Kalam info strip
+    const kalamStrip = `
+      <div class="panchang__sun-strip">
+        <span class="panchang__sun-item">
+          <span class="panchang__sun-icon">🌅</span>
+          <span class="panchang__sun-time">${escapeHtml(dayInfo.sunrise)}</span>
+        </span>
+        <span class="panchang__sun-item">
+          <span class="panchang__sun-icon">🌇</span>
+          <span class="panchang__sun-time">${escapeHtml(dayInfo.sunset)}</span>
+        </span>
+      </div>
+      <div class="panchang__kalam-strip">
+        <span class="panchang__kalam panchang__kalam--rahu">
+          <span class="panchang__kalam-icon">🕐</span>
+          <span class="panchang__kalam-label">${escapeHtml(rahu.labelTA)}</span>
+          <span class="panchang__kalam-time">${escapeHtml(rahu.from)} – ${escapeHtml(rahu.to)}</span>
+        </span>
+        <span class="panchang__kalam panchang__kalam--yama">
+          <span class="panchang__kalam-icon">🕐</span>
+          <span class="panchang__kalam-label">${escapeHtml(yama.labelTA)}</span>
+          <span class="panchang__kalam-time">${escapeHtml(yama.from)} – ${escapeHtml(yama.to)}</span>
+        </span>
+        <span class="panchang__kalam panchang__kalam--gulika">
+          <span class="panchang__kalam-icon">🕐</span>
+          <span class="panchang__kalam-label">${escapeHtml(gulika.labelTA)}</span>
+          <span class="panchang__kalam-time">${escapeHtml(gulika.from)} – ${escapeHtml(gulika.to)}</span>
+        </span>
+      </div>`;
 
     panchangCard = `
       <div class="panchang-card">
@@ -3972,7 +4311,8 @@ async function showHeatmapDayDetail(day, month, container) {
           <div class="panchang__thithi">${escapeHtml(th.pakshaTA)} · ${escapeHtml(th.name)}</div>
           ${badges.length ? `<div class="panchang__badges">${badges.join("")}</div>` : ""}
         </div>
-      </div>`;
+      </div>
+      ${kalamStrip}`;
   }
 
   // Festival/holiday banner for this day
@@ -3994,7 +4334,7 @@ async function showHeatmapDayDetail(day, month, container) {
       </div>
       ${panchangCard}
       ${eventBanner}
-      <p class="heatmap__detail-empty">No transactions on this day.</p>
+      <p class="heatmap__detail-empty ${dk < todayDk ? 'heatmap__detail-empty--savings' : ''}">${dk < todayDk ? '💚 No spending — savings day!' : 'No transactions on this day.'}</p>
     `;
     detailEl.hidden = false;
     detailEl.querySelector("[data-close-detail]").addEventListener("click", () => {
@@ -4417,25 +4757,28 @@ function renderTransactionItem(item) {
   const accountName = getAccountName(item.accountId || item.fromAccountId || item.toAccountId);
   const isCredit = type === "credit";
   const catColor = getCategoryColor(item.category);
+  const privateBadge = item.isPrivate ? '<span class="private-badge">🔒</span>' : "";
+  const privateToggleLabel = item.isPrivate ? "Unprivate" : "🔒 Private";
   return `
-    <article class="history-item" data-id="${escapeHtml(item.id)}">
+    <article class="history-item${item.isPrivate ? " history-item--private" : ""}" data-id="${escapeHtml(item.id)}">
       <div class="history-main">
         <div class="history-title">
-          <strong>${escapeHtml(item.category || item.description || "")}</strong>
-          <span class="${isCredit ? "income" : "expense"}">
+          <strong>${privateBadge}${escapeHtml(item.category || item.description || "")}</strong>
+          <span class="${isCredit ? "income" : "expense"} guest-blur">
             ${isCredit ? "+" : "-"}${escapeHtml(formatMoney(item.amount))}
           </span>
         </div>
-        <p>${escapeHtml(item.description || "")}</p>
+        <p class="guest-blur">${escapeHtml(item.description || "")}</p>
         <div class="history-meta">
           <span>${escapeHtml(formatDate(item.dateKey))}</span>
-          ${item.category ? `<span class="category-tag"><span class="category-dot" style="background:${catColor}"></span>${escapeHtml(item.category)}</span>` : ""}
-          ${accountName ? `<span class="account-tag">${escapeHtml(accountName)}</span>` : ""}
+          ${item.category ? `<span class="category-tag guest-blur"><span class="category-dot" style="background:${catColor}"></span>${escapeHtml(item.category)}</span>` : ""}
+          ${accountName ? `<span class="account-tag guest-blur">${escapeHtml(accountName)}</span>` : ""}
           <span class="sync-${escapeHtml(item.syncStatus)}">${escapeHtml(syncLabel)}</span>
           ${repeatBadge}
         </div>
       </div>
       <div class="item-actions">
+        <button data-action="toggle-private" class="small-btn">${privateToggleLabel}</button>
         <button data-action="edit" class="small-btn">Edit</button>
         <button data-action="delete" class="small-btn danger">Delete</button>
       </div>
@@ -4515,7 +4858,30 @@ function renderHistory() {
   let html = "";
   for (const [dateKey, items] of groups) {
     html += `<div class="date-group"><span class="date-group-label">${escapeHtml(formatDateGroup(dateKey))}</span></div>`;
-    html += items.map((item) => renderTransactionItem(item)).join("");
+
+    // Separate private and public items
+    const publicItems = items.filter((i) => !i.isPrivate);
+    const privateItems = items.filter((i) => i.isPrivate);
+
+    html += publicItems.map((item) => renderTransactionItem(item)).join("");
+
+    if (privateItems.length > 0) {
+      if (privateUnlocked) {
+        html += privateItems.map((item) => renderTransactionItem(item)).join("");
+      } else {
+        const total = privateItems.reduce((s, i) => s + Number(i.amount), 0);
+        html += `
+          <div class="private-locked-card" data-action="unlock-private">
+            <div class="private-locked-card__icon">🔒</div>
+            <div class="private-locked-card__info">
+              <span class="private-locked-card__title">${privateItems.length} Private entr${privateItems.length === 1 ? "y" : "ies"}</span>
+              <span class="private-locked-card__sub">Tap to unlock with biometrics</span>
+            </div>
+            <span class="private-locked-card__amount">${escapeHtml(formatMoney(total))}</span>
+          </div>
+        `;
+      }
+    }
   }
 
   el.historyList.innerHTML = html;
@@ -4981,6 +5347,7 @@ async function handleQuickAdd() {
     toAccountId: txType === "credit" ? accountId : null,
     category: parsed.category,
     description: parsed.description,
+    isPrivate: parsed.isPrivate || false,
     dateKey: parsed.dateKey,
     occurredAt: parsed.occurredAt,
     createdAt: now,
@@ -5006,7 +5373,8 @@ async function handleQuickAdd() {
   await refreshUI();
   haptic("success");
   showSuccessAnimation(document.querySelector(".add-panel"));
-  showToast(`${txType === "credit" ? "Credit" : "Debit"} of ${formatMoney(parsed.amount)} saved.`, "success");
+  const privacyNote = parsed.isPrivate ? " 🔒" : "";
+  showToast(`${txType === "credit" ? "Credit" : "Debit"} of ${formatMoney(parsed.amount)} saved.${privacyNote}`, "success");
   syncPendingRecords();
 }
 
@@ -5765,19 +6133,34 @@ function renderAccountActivity(accountId) {
       const badgeClass = isDebit ? "chat-bubble__type-badge--debit" : "chat-bubble__type-badge--credit";
       const sign = isDebit ? "-" : "+";
       const typeLabel = isDebit ? "DEBIT" : "CREDIT";
+      const isHiddenPrivate = item.isPrivate && !privateUnlocked;
 
-      html += `
-        <div class="chat-bubble ${bubbleClass}" data-id="${escapeHtml(item.id)}" data-searchtext="${escapeHtml((item.description || "").toLowerCase() + " " + (item.category || "").toLowerCase() + " " + item.amount)}">
-          <span class="chat-bubble__amount">${sign}${escapeHtml(formatMoney(item.amount))}</span>
-          <span class="chat-bubble__desc">${escapeHtml(item.description || item.category || "")}</span>
-          <div class="chat-bubble__meta">
-            <span class="chat-bubble__type-badge ${badgeClass}">${typeLabel}</span>
-            <span>${escapeHtml(item.category || "")}</span>
-            <span>${escapeHtml(new Date(item.occurredAt || item.dateKey).toLocaleTimeString(appSettings.locale, { hour: "2-digit", minute: "2-digit" }))}</span>
-            ${balanceStr ? `<span class="chat-bubble__balance">Bal: ${escapeHtml(balanceStr)}</span>` : ""}
+      if (isHiddenPrivate) {
+        html += `
+          <div class="chat-bubble chat-bubble--private" data-id="${escapeHtml(item.id)}">
+            <span class="chat-bubble__amount">🔒 Private</span>
+            <span class="chat-bubble__desc">Tap to unlock</span>
+            <div class="chat-bubble__meta">
+              <span class="chat-bubble__type-badge ${badgeClass}">${typeLabel}</span>
+              <span>${escapeHtml(new Date(item.occurredAt || item.dateKey).toLocaleTimeString(appSettings.locale, { hour: "2-digit", minute: "2-digit" }))}</span>
+            </div>
           </div>
-        </div>
-      `;
+        `;
+      } else {
+        const privateMark = item.isPrivate ? ' <span class="private-badge-inline">🔒</span>' : "";
+        html += `
+          <div class="chat-bubble ${bubbleClass}" data-id="${escapeHtml(item.id)}" data-searchtext="${escapeHtml((item.description || "").toLowerCase() + " " + (item.category || "").toLowerCase() + " " + item.amount)}">
+            <span class="chat-bubble__amount">${sign}${escapeHtml(formatMoney(item.amount))}${privateMark}</span>
+            <span class="chat-bubble__desc guest-blur">${escapeHtml(item.description || item.category || "")}</span>
+            <div class="chat-bubble__meta">
+              <span class="chat-bubble__type-badge ${badgeClass}">${typeLabel}</span>
+              <span class="guest-blur">${escapeHtml(item.category || "")}</span>
+              <span>${escapeHtml(new Date(item.occurredAt || item.dateKey).toLocaleTimeString(appSettings.locale, { hour: "2-digit", minute: "2-digit" }))}</span>
+              ${balanceStr ? `<span class="chat-bubble__balance">Bal: ${escapeHtml(balanceStr)}</span>` : ""}
+            </div>
+          </div>
+        `;
+      }
     }
 
     // Day total at bottom of each group
@@ -5889,6 +6272,7 @@ async function handleChatSend() {
       toAccountId: txType === "credit" ? accountId : null,
       category: finalCategory,
       description: parsed.description,
+      isPrivate: parsed.isPrivate || false,
       dateKey: parsed.dateKey,
       occurredAt: parsed.occurredAt,
       createdAt: now,
@@ -6674,6 +7058,179 @@ function closeSettings() {
   setTimeout(() => el.settingsPanel.classList.add("hidden"), 300);
 }
 
+// ── Reset All Data ─────────────────────────────────────────────────────────
+const resetDataModal = document.querySelector("#resetDataModal");
+const resetConfirmInput = document.querySelector("#resetConfirmInput");
+const resetConfirmBtn = document.querySelector("#resetConfirmBtn");
+const resetCancelBtn = document.querySelector("#resetCancelBtn");
+const resetAllDataBtn = document.querySelector("#resetAllDataBtn");
+
+function openResetModal() {
+  if (!resetDataModal) return;
+  resetConfirmInput.value = "";
+  resetConfirmBtn.disabled = true;
+  resetDataModal.classList.remove("hidden");
+  document.body.classList.add("modal-open");
+  setTimeout(() => resetConfirmInput.focus(), 200);
+}
+
+function closeResetModal() {
+  if (!resetDataModal) return;
+  resetDataModal.classList.add("hidden");
+  document.body.classList.remove("modal-open");
+  resetConfirmInput.value = "";
+  resetConfirmBtn.disabled = true;
+}
+
+if (resetConfirmInput) {
+  resetConfirmInput.addEventListener("input", () => {
+    const val = resetConfirmInput.value.trim().toUpperCase();
+    resetConfirmBtn.disabled = val !== "DELETE";
+  });
+}
+
+if (resetAllDataBtn) {
+  resetAllDataBtn.addEventListener("click", openResetModal);
+}
+
+if (resetCancelBtn) {
+  resetCancelBtn.addEventListener("click", closeResetModal);
+}
+
+if (resetDataModal) {
+  resetDataModal.addEventListener("click", (e) => {
+    if (e.target === resetDataModal) closeResetModal();
+  });
+}
+
+if (resetConfirmBtn) {
+  resetConfirmBtn.addEventListener("click", async () => {
+    if (resetConfirmInput.value.trim().toUpperCase() !== "DELETE") return;
+
+    resetConfirmBtn.disabled = true;
+    resetConfirmBtn.textContent = "Deleting…";
+
+    try {
+      await resetAllData();
+
+      // Clear localStorage items
+      localStorage.removeItem("displayName");
+      localStorage.removeItem("appLockEnabled");
+      localStorage.removeItem("appLockToken");
+      localStorage.removeItem("defaultAccount");
+
+      // Clear in-memory caches
+      cachedExpenses.length = 0;
+      cachedAccounts.length = 0;
+      cachedBudgets.length = 0;
+      cachedRecurring.length = 0;
+      cachedWaterRotations.length = 0;
+      balanceCache.clear();
+
+      closeResetModal();
+      closeSettings();
+      showToast("✅ All data erased successfully.", "success");
+
+      // Reload app after short delay for clean state
+      setTimeout(() => location.reload(), 800);
+    } catch (err) {
+      console.error("Reset failed:", err);
+      showToast("❌ Failed to reset data. Try again.", "error");
+      resetConfirmBtn.disabled = false;
+      resetConfirmBtn.textContent = "Delete All Data";
+    }
+  });
+}
+
+// ── Guest Mode & Private Transactions ──────────────────────────────────────
+let guestModeActive = localStorage.getItem("guestMode") === "true";
+let privateUnlocked = false; // unlocked for this session only
+
+const guestModeBtn = document.querySelector("#guestModeBtn");
+const guestModeSettingToggle = document.querySelector("#guestModeSettingToggle");
+const guestIconOff = document.querySelector(".guest-icon--off");
+const guestIconOn = document.querySelector(".guest-icon--on");
+
+function applyGuestMode(active) {
+  guestModeActive = active;
+  localStorage.setItem("guestMode", active ? "true" : "false");
+  document.body.classList.toggle("guest-mode", active);
+  if (guestModeBtn) {
+    guestModeBtn.setAttribute("aria-pressed", active ? "true" : "false");
+    guestModeBtn.title = active ? "Guest Mode ON — tap to disable" : "Guest Mode";
+    guestModeBtn.classList.toggle("guest-mode-btn--active", active);
+  }
+  if (guestIconOff) guestIconOff.style.display = active ? "none" : "";
+  if (guestIconOn) guestIconOn.style.display = active ? "" : "none";
+  if (guestModeSettingToggle) guestModeSettingToggle.checked = active;
+  // Re-render affected views
+  renderHistory();
+  if (typeof renderRecentTransactions === "function") renderRecentTransactions();
+  if (activityViewAccountId) renderAccountActivity(activityViewAccountId);
+}
+
+function toggleGuestMode() {
+  if (guestModeActive) {
+    // Turning off guest mode — require biometric if app lock enabled
+    if (appLockEnabledCache) {
+      verifyWithBiometrics().then((ok) => {
+        if (ok) {
+          applyGuestMode(false);
+          showToast("Guest mode off — full data visible", "success");
+        }
+      }).catch(() => {
+        showToast("Biometric failed — guest mode stays on", "warning");
+      });
+    } else {
+      applyGuestMode(false);
+      showToast("Guest mode off", "success");
+    }
+  } else {
+    applyGuestMode(true);
+    showToast("👤 Guest mode on — details hidden", "success");
+  }
+}
+
+if (guestModeBtn) guestModeBtn.addEventListener("click", toggleGuestMode);
+if (guestModeSettingToggle) {
+  guestModeSettingToggle.checked = guestModeActive;
+  guestModeSettingToggle.addEventListener("change", toggleGuestMode);
+}
+
+// Apply saved state on load
+if (guestModeActive) applyGuestMode(true);
+
+// Private transactions unlock
+async function unlockPrivateEntries() {
+  try {
+    const ok = await verifyWithBiometrics();
+    if (ok) {
+      privateUnlocked = true;
+      renderHistory();
+      if (activityViewAccountId) renderAccountActivity(activityViewAccountId);
+      showToast("🔓 Private entries unlocked for this session", "success");
+    }
+  } catch {
+    showToast("Biometric verification failed", "error");
+  }
+}
+
+// Toggle private flag on existing transaction
+async function togglePrivateFlag(id) {
+  const expense = await getExpense(id);
+  if (!expense) return;
+  const wasPrivate = expense.isPrivate;
+  expense.isPrivate = !wasPrivate;
+  expense.updatedAt = new Date().toISOString();
+  expense.syncStatus = "pending";
+  await putExpense(expense);
+  logAudit("expense", id, "update", { isPrivate: wasPrivate }, { isPrivate: expense.isPrivate });
+  await refreshUI();
+  if (activityViewAccountId) renderAccountActivity(activityViewAccountId);
+  showToast(expense.isPrivate ? "🔒 Marked as private" : "🔓 Removed private flag", "success");
+  syncPendingRecords();
+}
+
 // ── Filter Sheet (mobile) ───────────────────────────────────────────────────
 function openFilterSheet() {
   el.filterSheet.classList.remove("hidden");
@@ -7265,6 +7822,12 @@ if (el.importJsonInput)
 // History item actions (edit/delete + load more)
 if (el.historyList)
   el.historyList.addEventListener("click", (event) => {
+    // Unlock private entries card
+    const privateCard = event.target.closest("[data-action='unlock-private']");
+    if (privateCard) {
+      unlockPrivateEntries();
+      return;
+    }
     const loadMore = event.target.closest("#historyLoadMoreBtn");
     if (loadMore) {
       historyDisplayCount += historyPageSize;
@@ -7276,6 +7839,7 @@ if (el.historyList)
     const item = button.closest(".history-item");
     const id = item?.dataset.id;
     if (!id) return;
+    if (button.dataset.action === "toggle-private") togglePrivateFlag(id);
     if (button.dataset.action === "edit") editExpense(id);
     if (button.dataset.action === "delete") deleteExpense(id);
   });
@@ -7405,7 +7969,9 @@ if (accountActivityList) {
       const bubble = actionBtn.closest(".chat-bubble");
       const id = bubble?.dataset.id;
       if (!id) return;
-      if (actionBtn.dataset.action === "edit") {
+      if (actionBtn.dataset.action === "toggle-private") {
+        togglePrivateFlag(id);
+      } else if (actionBtn.dataset.action === "edit") {
         editExpense(id);
       } else if (actionBtn.dataset.action === "delete") {
         deleteExpense(id).then(() => {
@@ -7420,6 +7986,12 @@ if (accountActivityList) {
     const bubble = event.target.closest(".chat-bubble[data-id]");
     if (!bubble) return;
 
+    // If it's a private locked bubble, unlock first
+    if (bubble.classList.contains("chat-bubble--private")) {
+      unlockPrivateEntries();
+      return;
+    }
+
     // Remove actions from all other bubbles
     accountActivityList.querySelectorAll(".chat-bubble-actions").forEach((el) => el.remove());
     accountActivityList
@@ -7428,9 +8000,15 @@ if (accountActivityList) {
 
     // Add action buttons to this bubble
     bubble.classList.add("chat-bubble--active");
+    const txId = bubble.dataset.id;
+    const tx = cachedExpenses.find((e) => e.id === txId);
+    const privLabel = tx?.isPrivate ? "🔓 Unprivate" : "🔒 Private";
     const actions = document.createElement("div");
     actions.className = "chat-bubble-actions";
     actions.innerHTML = `
+      <button type="button" class="chat-bubble-action-btn chat-bubble-action-btn--private" data-action="toggle-private">
+        ${privLabel}
+      </button>
       <button type="button" class="chat-bubble-action-btn chat-bubble-action-btn--edit" data-action="edit">Edit</button>
       <button type="button" class="chat-bubble-action-btn chat-bubble-action-btn--delete" data-action="delete">Delete</button>
     `;

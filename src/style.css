@@ -4400,13 +4400,13 @@ button:focus-visible {
   display: none;
 }
 
-/* Sliding pill indicator */
+/* Sliding pill indicator — starts at width:0 (invisible), JS sets real width */
 .insights-subtab-indicator {
   position: absolute;
   top: 3px;
   bottom: 3px;
   left: 3px;
-  width: 25%;
+  width: 0;
   background: var(--color-primary);
   border-radius: var(--radius-full);
   transition: transform 0.35s cubic-bezier(0.4, 0, 0.2, 1), width 0.35s cubic-bezier(0.4, 0, 0.2, 1);
@@ -5692,12 +5692,12 @@ button:focus-visible {
 .daily-heatmap::before {
   content: "";
   position: absolute;
-  top: -40px;
-  right: -40px;
-  width: 120px;
-  height: 120px;
+  top: -60px;
+  right: -60px;
+  width: 200px;
+  height: 200px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(18,140,126,0.06), transparent 70%);
+  background: radial-gradient(circle, rgba(16,185,129,0.08), transparent 70%);
   pointer-events: none;
 }
 
@@ -5779,11 +5779,14 @@ button:focus-visible {
 }
 
 .heatmap__stat-value {
-  font-size: 0.78rem;
+  font-size: 0.75rem;
   font-weight: 800;
   color: var(--text-primary);
   line-height: 1.2;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
 }
 .heatmap__stat-value sup {
   font-size: 0.55em;
@@ -5808,64 +5811,89 @@ button:focus-visible {
   height: 28px;
   background: var(--border-color);
   flex-shrink: 0;
-  margin: 0 4px;
+  margin: 0 6px;
   opacity: 0.6;
 }
 
 /* ── Weekday headers ── */
 .heatmap__wday {
-  font-size: 0.58rem;
-  font-weight: 700;
+  font-size: 0.56rem;
+  font-weight: 800;
   color: var(--text-faint);
   text-align: center;
-  padding: 2px 0 4px;
+  padding: 4px 0 6px;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.08em;
+  opacity: 0.7;
 }
 
 /* ── Calendar grid ── */
 .heatmap__grid {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
-  gap: 4px 3px;
+  gap: 4px 4px;
 }
 
 /* ── Cell base ── */
 .heatmap__cell {
-  aspect-ratio: 5 / 6;
-  border-radius: 10px;
+  aspect-ratio: 4 / 5;
+  border-radius: var(--radius-md);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 1px;
-  padding: 3px 2px 2px;
+  gap: 0px;
+  padding: 4px 2px 3px;
   cursor: default;
   position: relative;
-  transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.2s ease;
-  overflow: hidden;
+  transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1),
+              box-shadow 0.22s ease,
+              background 0.3s ease;
+  overflow: visible;
   animation: heatCellPop 0.4s cubic-bezier(0.34, 1.56, 0.64, 1) both;
-  animation-delay: calc(var(--ci, 0) * 20ms);
+  animation-delay: calc(var(--ci, 0) * 12ms);
 }
 
 @keyframes heatCellPop {
-  from { opacity: 0; transform: scale(0.6) translateY(4px); }
+  from { opacity: 0; transform: scale(0.5) translateY(6px); }
   to   { opacity: 1; transform: scale(1) translateY(0); }
 }
 
 .heatmap__cell--blank { visibility: hidden; animation: none; }
 .heatmap__cell--click { cursor: pointer; }
-.heatmap__cell--click:hover { transform: scale(1.14); z-index: 1; }
-.heatmap__cell--click:active { transform: scale(0.96); }
+.heatmap__cell--click:hover {
+  transform: scale(1.14);
+  z-index: 1;
+  box-shadow: 0 6px 20px rgba(0,0,0,0.15), 0 2px 6px rgba(0,0,0,0.1);
+}
+.heatmap__cell--click:active { transform: scale(0.94); }
+.heatmap__cell--click:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+  z-index: 3;
+  overflow: visible;
+}
+
+/* Future days — dimmed but legible */
+.heatmap__cell--future {
+  opacity: 0.5;
+}
+.heatmap__cell--future:hover {
+  opacity: 0.7;
+}
+/* Prevent double-dimming on Tamil date inside future cells */
+.heatmap__cell--future .heatmap__tdate {
+  opacity: 1;
+}
 
 .heatmap__cell--selected {
   transform: scale(1.16) !important;
   z-index: 2;
   box-shadow:
     0 0 0 2.5px var(--color-primary),
-    0 4px 16px rgba(0,0,0,0.12),
-    0 0 20px rgba(18,140,126,0.12);
-  border-radius: 10px;
+    0 4px 18px rgba(0,0,0,0.14),
+    0 0 24px rgba(18,140,126,0.15);
+  border-radius: var(--radius-md);
 }
 
 /* ── Day number ── */
@@ -5876,17 +5904,22 @@ button:focus-visible {
   line-height: 1;
 }
 
-/* ── Tamil date ── */
+/* ── Tamil date — clear & legible ── */
 .heatmap__tdate {
-  font-size: 0.46rem;
-  font-weight: 600;
-  color: var(--text-muted);
-  line-height: 1;
-  letter-spacing: 0.01em;
+  font-size: 0.5rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  line-height: 1.1;
+  letter-spacing: 0.02em;
+  opacity: 0.85;
+  margin-top: 1px;
+  white-space: nowrap;
 }
 
 /* ── Spending intensity levels ── */
-.heatmap__cell--L0 { background: var(--bg-muted); }
+.heatmap__cell--L0 {
+  background: var(--bg-muted);
+}
 
 .heatmap__cell--L1 {
   background: linear-gradient(150deg, rgba(18,140,126,0.1), rgba(18,140,126,0.2));
@@ -5909,6 +5942,7 @@ button:focus-visible {
 .heatmap__cell--L4 {
   background: linear-gradient(150deg, var(--color-primary), #0d9488);
   box-shadow: 0 2px 10px rgba(18,140,126,0.2);
+  overflow: hidden; /* contain shimmer ::before */
 }
 .heatmap__cell--L4 .heatmap__num { color: #fff; font-weight: 900; }
 .heatmap__cell--L4 .heatmap__tdate { color: rgba(255,255,255,0.88); }
@@ -5927,9 +5961,213 @@ button:focus-visible {
   50%      { transform: translateX(120%); }
 }
 
+/* ── Amount mini-label (L3+L4 only) ── */
+.heatmap__amt {
+  font-size: 0.44rem;
+  font-weight: 700;
+  color: rgba(255,255,255,0.75);
+  line-height: 1;
+  letter-spacing: 0.01em;
+  margin-top: -1px;
+  text-shadow: 0 1px 2px rgba(0,0,0,0.3);
+}
+
+/* ═══════════════════════════ No-Spend Day ═════════════════════════ */
+/* Warm mint tile — feels like a win, positivity ✨ */
+.heatmap__cell--no-spend {
+  background: rgba(209,250,229,0.5) !important;
+  border: 1.5px solid rgba(16,185,129,0.22);
+  box-shadow: inset 0 0 10px rgba(52,211,153,0.06);
+}
+.heatmap__cell--no-spend .heatmap__num {
+  color: #059669 !important;
+  font-weight: 700;
+}
+.heatmap__cell--no-spend .heatmap__tdate {
+  color: rgba(5,150,105,0.55) !important;
+}
+/* Sparkle icon — positive energy */
+.heatmap__cell--no-spend::after {
+  content: "✨";
+  position: absolute;
+  bottom: 0px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 0.4rem;
+  line-height: 1;
+  pointer-events: none;
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+  opacity: 0.7;
+}
+/* Hover — warm glow */
+.heatmap__cell--no-spend:hover {
+  background: rgba(167,243,208,0.6) !important;
+  border-color: rgba(16,185,129,0.4);
+  box-shadow: inset 0 0 12px rgba(52,211,153,0.1), 0 0 8px rgba(16,185,129,0.1);
+}
+.heatmap__cell--no-spend:hover::after {
+  opacity: 1;
+}
+
+
+/* ═══════════════════════════ Weekend Columns ═════════════════════════ */
+.heatmap__wday--sun { color: #ef4444 !important; opacity: 0.8; }
+.heatmap__wday--sat { color: #3b82f6 !important; opacity: 0.8; }
+
+/* ═══════════════════════════ Festival Emoji Badge ═════════════════════════ */
+.heatmap__fbadge {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  font-size: 0.5rem;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 0 10px 0 6px;
+  pointer-events: none;
+  animation: festBadgePop 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  animation-delay: calc(var(--ci, 0) * 20ms + 200ms);
+  z-index: 1;
+}
+@keyframes festBadgePop {
+  from { opacity: 0; transform: scale(0.3); }
+  to   { opacity: 1; transform: scale(1); }
+}
+
+.heatmap__fbadge--festival    { background: rgba(245,158,11,0.2); }
+.heatmap__fbadge--national    { background: rgba(59,130,246,0.2); }
+.heatmap__fbadge--government  { background: rgba(16,185,129,0.2); }
+.heatmap__fbadge--regional    { background: rgba(139,92,246,0.2); }
+.heatmap__fbadge--birthday    { background: rgba(236,72,153,0.25); }
+.heatmap__fbadge--anniversary { background: rgba(225,29,72,0.25); }
+
+/* ═══════════════════════════ Suba Muhurtam ═════════════════════════ */
+
+/* Suba (auspicious) day — golden inset top glow (uses box-shadow to avoid border conflicts) */
+.heatmap__cell--suba {
+  box-shadow: inset 0 2.5px 0 0 rgba(251,191,36,0.5);
+}
+.heatmap__cell--suba.heatmap__cell--L0 {
+  box-shadow: inset 0 2.5px 0 0 rgba(251,191,36,0.35);
+}
+
+/* Avoid (inauspicious) day — red inset top mark */
+.heatmap__cell--avoid {
+  box-shadow: inset 0 2.5px 0 0 rgba(239,68,68,0.4);
+}
+
+/* ═══════════════════════════ Panchang Sun & Kalam Strip ═════════════════════════ */
+
+/* Sunrise / Sunset strip */
+.panchang__sun-strip {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgba(251,191,36,0.06), rgba(245,158,11,0.03));
+  border: 1px solid rgba(251,191,36,0.1);
+}
+
+.panchang__sun-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.62rem;
+  font-weight: 600;
+  color: #92400e;
+}
+
+.panchang__sun-icon {
+  font-size: 0.72rem;
+  line-height: 1;
+}
+
+.panchang__sun-time {
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+/* Kalam strip */
+.panchang__kalam-strip {
+  display: flex;
+  gap: 5px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.panchang__kalam {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 8px;
+  border-radius: 10px;
+  font-size: 0.58rem;
+  font-weight: 600;
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 1px solid transparent;
+}
+
+.panchang__kalam--rahu {
+  background: linear-gradient(135deg, rgba(239,68,68,0.06), rgba(239,68,68,0.03));
+  color: #dc2626;
+  border-color: rgba(239,68,68,0.12);
+}
+
+.panchang__kalam--yama {
+  background: linear-gradient(135deg, rgba(245,158,11,0.06), rgba(245,158,11,0.03));
+  color: #d97706;
+  border-color: rgba(245,158,11,0.12);
+}
+
+.panchang__kalam--gulika {
+  background: linear-gradient(135deg, rgba(139,92,246,0.06), rgba(139,92,246,0.03));
+  color: #7c3aed;
+  border-color: rgba(139,92,246,0.12);
+}
+
+.panchang__kalam-icon {
+  font-size: 0.65rem;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.panchang__kalam-label {
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.panchang__kalam-time {
+  font-weight: 600;
+  opacity: 0.8;
+  white-space: nowrap;
+  margin-left: auto;
+  font-size: 0.56rem;
+}
+
+/* Suba badge in panchang card */
+.panchang__badge--suba {
+  background: linear-gradient(135deg, rgba(251,191,36,0.15), rgba(234,179,8,0.08));
+  color: #b45309;
+  border: 1px solid rgba(251,191,36,0.2);
+}
+
+.panchang__badge--avoid {
+  background: linear-gradient(135deg, rgba(239,68,68,0.1), rgba(239,68,68,0.05));
+  color: #dc2626;
+  border: 1px solid rgba(239,68,68,0.15);
+}
+
 /* ── Today highlight ── */
 .heatmap__cell--today {
-  box-shadow: inset 0 0 0 2.5px var(--color-primary), 0 0 12px rgba(18,140,126,0.1);
+  box-shadow: inset 0 0 0 2.5px var(--color-primary), 0 0 14px rgba(18,140,126,0.12);
   z-index: 1;
 }
 .heatmap__cell--today .heatmap__num {
@@ -5952,71 +6190,95 @@ button:focus-visible {
   50%      { opacity: 0.5; transform: scale(1.08); }
 }
 
-/* ── Moon phase cell treatments ── */
+/* ── Moon phase cell treatments — subtle bg tint, moon icon in corner ── */
 .heatmap__cell--amavasai {
-  background: linear-gradient(135deg, #312e81 0%, #1e1b4b 100%) !important;
-  box-shadow: 0 2px 12px rgba(49,46,129,0.25), inset 0 1px 2px rgba(255,255,255,0.05);
+  background: linear-gradient(135deg, rgba(49,46,129,0.3), rgba(30,27,75,0.35)) !important;
 }
 .heatmap__cell--amavasai .heatmap__num { color: #c7d2fe !important; }
 .heatmap__cell--amavasai .heatmap__tdate { color: #a5b4fc !important; }
-/* Override shimmer + today pulse on moon cells */
-.heatmap__cell--amavasai::before,
-.heatmap__cell--pournami::before {
-  content: "";
-  position: absolute;
-  bottom: 1px;
-  right: 2px;
-  font-size: 0.42rem;
-  line-height: 1;
-  inset: auto;
-  width: auto;
-  height: auto;
-  background: none;
-  animation: none;
-  border: none;
-}
-.heatmap__cell--amavasai::before { content: "🌑"; opacity: 0.8; }
 
 .heatmap__cell--pournami {
-  background: linear-gradient(135deg, #92400e 0%, #78350f 100%) !important;
-  box-shadow: 0 2px 12px rgba(146,64,14,0.25), inset 0 1px 2px rgba(255,255,255,0.08);
+  background: linear-gradient(135deg, rgba(180,83,9,0.3), rgba(146,64,14,0.35)) !important;
 }
 .heatmap__cell--pournami .heatmap__num { color: #fef3c7 !important; }
 .heatmap__cell--pournami .heatmap__tdate { color: #fde68a !important; }
-.heatmap__cell--pournami::before { content: "🌕"; opacity: 0.9; }
 
-/* ── Festival dot — top-right ── */
-.heatmap__fdot {
+/* Kill shimmer ::before on moon cells (moon icon is now an HTML element) */
+.heatmap__cell--amavasai::before,
+.heatmap__cell--pournami::before {
+  content: none !important;
+}
+
+/* ── Moon icon — top-right corner, clean & consistent ── */
+.heatmap__moon-icon {
   position: absolute;
-  top: 3px;
-  right: 3px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  display: block;
-  animation: festDotPulse 2.5s ease-in-out infinite;
+  top: 1px;
+  right: 1px;
+  font-size: 0.6rem;
+  line-height: 1;
+  z-index: 2;
+  pointer-events: none;
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
 }
-@keyframes festDotPulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50%      { opacity: 0.6; transform: scale(1.3); }
+/* When festival badge also present, move moon to bottom-right */
+.heatmap__cell--fest .heatmap__moon-icon {
+  top: auto;
+  bottom: 1px;
 }
-.heatmap__fdot--festival    { background: #f59e0b; box-shadow: 0 0 6px rgba(245,158,11,0.7); }
-.heatmap__fdot--national    { background: #3b82f6; box-shadow: 0 0 6px rgba(59,130,246,0.7); }
-.heatmap__fdot--government  { background: #10b981; box-shadow: 0 0 6px rgba(16,185,129,0.7); }
-.heatmap__fdot--regional    { background: #8b5cf6; box-shadow: 0 0 6px rgba(139,92,246,0.7); }
-.heatmap__fdot--birthday    { background: #ec4899; box-shadow: 0 0 7px rgba(236,72,153,0.8); }
-.heatmap__fdot--anniversary { background: #e11d48; box-shadow: 0 0 7px rgba(225,29,72,0.8); }
 
-/* Festival cell ring */
-.heatmap__cell--fest-festival  { box-shadow: inset 0 0 0 1.5px rgba(245,158,11,0.55); }
-.heatmap__cell--fest-national  { box-shadow: inset 0 0 0 1.5px rgba(59,130,246,0.55); }
-.heatmap__cell--fest-government{ box-shadow: inset 0 0 0 1.5px rgba(16,185,129,0.55); }
-.heatmap__cell--fest-regional  { box-shadow: inset 0 0 0 1.5px rgba(139,92,246,0.55); }
-.heatmap__cell--fest-birthday  { box-shadow: inset 0 0 0 1.5px rgba(236,72,153,0.55); }
-.heatmap__cell--fest-anniversary { box-shadow: inset 0 0 0 1.5px rgba(225,29,72,0.55); }
-/* Don't override moon + festival combined */
+/* ── Festival cell — gradient border ring + subtle glow ── */
+.heatmap__cell--fest-festival {
+  box-shadow: inset 0 0 0 1.8px rgba(245,158,11,0.6), 0 0 8px rgba(245,158,11,0.1);
+}
+.heatmap__cell--fest-national {
+  box-shadow: inset 0 0 0 1.8px rgba(59,130,246,0.6), 0 0 8px rgba(59,130,246,0.1);
+}
+.heatmap__cell--fest-government {
+  box-shadow: inset 0 0 0 1.8px rgba(16,185,129,0.6), 0 0 8px rgba(16,185,129,0.1);
+}
+.heatmap__cell--fest-regional {
+  box-shadow: inset 0 0 0 1.8px rgba(139,92,246,0.6), 0 0 8px rgba(139,92,246,0.1);
+}
+.heatmap__cell--fest-birthday {
+  box-shadow: inset 0 0 0 1.8px rgba(236,72,153,0.6), 0 0 10px rgba(236,72,153,0.12);
+  background: linear-gradient(145deg, rgba(236,72,153,0.06), rgba(236,72,153,0.12)) !important;
+}
+.heatmap__cell--fest-birthday .heatmap__num { color: #ec4899 !important; }
+.heatmap__cell--fest-anniversary {
+  box-shadow: inset 0 0 0 1.8px rgba(225,29,72,0.6), 0 0 10px rgba(225,29,72,0.12);
+  background: linear-gradient(145deg, rgba(225,29,72,0.06), rgba(225,29,72,0.12)) !important;
+}
+.heatmap__cell--fest-anniversary .heatmap__num { color: #e11d48 !important; }
+
+/* Moon + festival combined — skip festival ring, keep moon bg */
 .heatmap__cell--amavasai.heatmap__cell--fest,
 .heatmap__cell--pournami.heatmap__cell--fest { box-shadow: none; }
+
+/* ── Scale row (wraps no-spend badge + intensity legend) ── */
+.heatmap__scale-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  row-gap: 4px;
+  flex-wrap: wrap;
+}
+
+/* No-spend day count badge */
+.heatmap__no-spend-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.6rem;
+  font-weight: 700;
+  color: #10b981;
+  background: linear-gradient(135deg, rgba(16,185,129,0.08), rgba(52,211,153,0.04));
+  border: 1px solid rgba(16,185,129,0.15);
+  border-radius: 20px;
+  padding: 3px 8px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
 
 /* ── Spend scale ── */
 .heatmap__scale {
@@ -6043,6 +6305,11 @@ button:focus-visible {
 .heatmap__scale-box--2 { background: linear-gradient(150deg, rgba(18,140,126,0.28), rgba(18,140,126,0.42)); }
 .heatmap__scale-box--3 { background: linear-gradient(150deg, rgba(18,140,126,0.48), rgba(18,140,126,0.65)); }
 .heatmap__scale-box--4 { background: linear-gradient(150deg, var(--color-primary), #0d9488); }
+.heatmap__scale-box--nosave {
+  background: rgba(209,250,229,0.5);
+  border: 1.5px solid rgba(16,185,129,0.22);
+  box-shadow: inset 0 0 6px rgba(52,211,153,0.06);
+}
 
 /* ── Moon phase legend strip ── */
 .heatmap__moon-legend {
@@ -6091,7 +6358,11 @@ button:focus-visible {
 }
 
 /* ── Festival chip strip ── */
-.heatmap__fest-strip { overflow: hidden; }
+.heatmap__fest-strip {
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to right, black 88%, transparent);
+  mask-image: linear-gradient(to right, black 88%, transparent);
+}
 
 .heatmap__fest-scroll {
   display: flex;
@@ -6296,7 +6567,7 @@ button:focus-visible {
 .panchang__right {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   min-width: 0;
 }
 
@@ -6326,7 +6597,7 @@ button:focus-visible {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  margin-top: 4px;
+  margin-top: 5px;
 }
 
 .panchang__badge {
@@ -6434,6 +6705,13 @@ button:focus-visible {
   padding: 8px 0;
   margin: 0;
 }
+.heatmap__detail-empty--savings {
+  color: #10b981;
+  font-weight: 600;
+}
+[data-theme="dark"] .heatmap__detail-empty--savings {
+  color: #34d399;
+}
 
 .heatmap__detail-list {
   display: flex;
@@ -6497,33 +6775,47 @@ button:focus-visible {
     inset 0 1px 0 rgba(255,255,255,0.04);
 }
 [data-theme="dark"] .daily-heatmap::before {
-  background: radial-gradient(circle, rgba(52,211,153,0.08), transparent 70%);
+  background: radial-gradient(circle, rgba(52,211,153,0.12), transparent 65%);
+}
+
+/* Grid — slightly recessed so cells float warmly */
+[data-theme="dark"] .heatmap__grid {
+  background: rgba(10, 20, 28, 0.3);
+  border-radius: var(--radius-md);
+  padding: 2px;
 }
 
 [data-theme="dark"] .heatmap__tamil-subtitle { color: #34d399; opacity: 1; }
 
-/* Stats bar — dark glass */
+/* Stats bar — dark glass with warm tint */
 [data-theme="dark"] .heatmap__stats {
-  background: linear-gradient(135deg, rgba(52,211,153,0.06), rgba(52,211,153,0.03));
-  border-color: rgba(52,211,153,0.1);
+  background: linear-gradient(135deg, rgba(52,211,153,0.08), rgba(16,185,129,0.04));
+  border-color: rgba(52,211,153,0.12);
 }
 [data-theme="dark"] .heatmap__stat-value--peak { color: #f87171; }
 [data-theme="dark"] .heatmap__stat-divider { background: rgba(148,163,184,0.12); }
 
-/* Intensity levels — luminous green gradient */
+/* L0 baseline — subtle warm tile, not cold/dead */
+[data-theme="dark"] .heatmap__cell--L0 {
+  background: linear-gradient(150deg, rgba(30,41,59,0.9), rgba(35,47,65,0.85));
+  border: 1px solid rgba(148, 163, 184, 0.06);
+}
+
+/* Intensity levels — luminous green gradient with clear stepping */
 [data-theme="dark"] .heatmap__cell--L1 {
-  background: linear-gradient(150deg, rgba(37,211,102,0.08), rgba(37,211,102,0.2));
+  background: linear-gradient(150deg, rgba(37,211,102,0.14), rgba(37,211,102,0.26));
+  border: 1px solid rgba(37,211,102,0.1);
 }
 [data-theme="dark"] .heatmap__cell--L2 {
-  background: linear-gradient(150deg, rgba(37,211,102,0.22), rgba(37,211,102,0.38));
+  background: linear-gradient(150deg, rgba(37,211,102,0.26), rgba(37,211,102,0.42));
 }
 [data-theme="dark"] .heatmap__cell--L3 {
-  background: linear-gradient(150deg, rgba(37,211,102,0.38), rgba(37,211,102,0.55));
-  box-shadow: 0 2px 10px rgba(37,211,102,0.15);
+  background: linear-gradient(150deg, rgba(37,211,102,0.42), rgba(37,211,102,0.6));
+  box-shadow: 0 2px 10px rgba(37,211,102,0.18);
 }
 [data-theme="dark"] .heatmap__cell--L4 {
   background: linear-gradient(150deg, var(--color-primary), #22c55e);
-  box-shadow: 0 2px 14px rgba(37,211,102,0.25);
+  box-shadow: 0 2px 14px rgba(37,211,102,0.3);
 }
 /* Shimmer lighter in dark mode */
 [data-theme="dark"] .heatmap__cell--L4::before {
@@ -6546,17 +6838,15 @@ button:focus-visible {
     0 0 24px rgba(52,211,153,0.2) !important;
 }
 
-/* Moon cells — deeper, more dramatic */
+/* Moon cells — dark mode: subtle tint, not dramatic */
 [data-theme="dark"] .heatmap__cell--amavasai {
-  background: linear-gradient(135deg, #1e1b4b 0%, #0f0e2e 100%) !important;
-  box-shadow: 0 2px 14px rgba(99,102,241,0.2), inset 0 1px 2px rgba(255,255,255,0.03);
+  background: linear-gradient(135deg, rgba(49,46,129,0.45), rgba(30,27,75,0.5)) !important;
 }
-[data-theme="dark"] .heatmap__cell--amavasai .heatmap__num { color: #a5b4fc !important; }
+[data-theme="dark"] .heatmap__cell--amavasai .heatmap__num { color: #c7d2fe !important; }
 [data-theme="dark"] .heatmap__cell--amavasai .heatmap__tdate { color: #818cf8 !important; }
 
 [data-theme="dark"] .heatmap__cell--pournami {
-  background: linear-gradient(135deg, #78350f 0%, #451a03 100%) !important;
-  box-shadow: 0 2px 14px rgba(251,191,36,0.2), inset 0 1px 2px rgba(255,255,255,0.05);
+  background: linear-gradient(135deg, rgba(180,83,9,0.45), rgba(146,64,14,0.5)) !important;
 }
 [data-theme="dark"] .heatmap__cell--pournami .heatmap__num { color: #fde68a !important; }
 [data-theme="dark"] .heatmap__cell--pournami .heatmap__tdate { color: #fbbf24 !important; }
@@ -6573,21 +6863,120 @@ button:focus-visible {
   border-color: rgba(251,191,36,0.22);
 }
 
-/* Festival dots — brighter with stronger glow */
-[data-theme="dark"] .heatmap__fdot--festival   { background: #fbbf24; box-shadow: 0 0 8px rgba(251,191,36,0.6); }
-[data-theme="dark"] .heatmap__fdot--national   { background: #60a5fa; box-shadow: 0 0 8px rgba(96,165,250,0.6); }
-[data-theme="dark"] .heatmap__fdot--government { background: #34d399; box-shadow: 0 0 8px rgba(52,211,153,0.6); }
-[data-theme="dark"] .heatmap__fdot--regional   { background: #a78bfa; box-shadow: 0 0 8px rgba(167,139,250,0.6); }
-[data-theme="dark"] .heatmap__fdot--birthday   { background: #f472b6; box-shadow: 0 0 8px rgba(244,114,182,0.7); }
-[data-theme="dark"] .heatmap__fdot--anniversary { background: #fb7185; box-shadow: 0 0 8px rgba(251,113,133,0.7); }
+/* No-spend day — dark mode — warm mint = positive "saved!" ✨ */
+[data-theme="dark"] .heatmap__cell--no-spend {
+  background: linear-gradient(145deg, rgba(16,185,129,0.1), rgba(52,211,153,0.16)) !important;
+  border: 1.5px solid rgba(52,211,153,0.22) !important;
+  box-shadow: inset 0 0 12px rgba(52,211,153,0.06);
+}
+[data-theme="dark"] .heatmap__cell--no-spend .heatmap__num { color: rgba(110,231,183,0.8) !important; }
+[data-theme="dark"] .heatmap__cell--no-spend .heatmap__tdate { color: rgba(52,211,153,0.5) !important; }
+[data-theme="dark"] .heatmap__cell--no-spend::after { opacity: 0.8; }
+[data-theme="dark"] .heatmap__cell--no-spend:hover {
+  background: linear-gradient(145deg, rgba(16,185,129,0.16), rgba(52,211,153,0.24)) !important;
+  border-color: rgba(52,211,153,0.4) !important;
+  box-shadow: inset 0 0 14px rgba(52,211,153,0.1), 0 0 10px rgba(52,211,153,0.1);
+}
+[data-theme="dark"] .heatmap__cell--no-spend:hover::after { opacity: 1; }
 
-/* Festival cell rings */
-[data-theme="dark"] .heatmap__cell--fest-festival  { box-shadow: inset 0 0 0 1.5px rgba(251,191,36,0.5); }
-[data-theme="dark"] .heatmap__cell--fest-national  { box-shadow: inset 0 0 0 1.5px rgba(96,165,250,0.5); }
-[data-theme="dark"] .heatmap__cell--fest-government{ box-shadow: inset 0 0 0 1.5px rgba(52,211,153,0.5); }
-[data-theme="dark"] .heatmap__cell--fest-regional  { box-shadow: inset 0 0 0 1.5px rgba(167,139,250,0.5); }
-[data-theme="dark"] .heatmap__cell--fest-birthday  { box-shadow: inset 0 0 0 1.5px rgba(244,114,182,0.5); }
-[data-theme="dark"] .heatmap__cell--fest-anniversary { box-shadow: inset 0 0 0 1.5px rgba(251,113,133,0.5); }
+/* Festival emoji badge — dark mode */
+[data-theme="dark"] .heatmap__fbadge--festival    { background: rgba(251,191,36,0.25); }
+[data-theme="dark"] .heatmap__fbadge--national    { background: rgba(96,165,250,0.25); }
+[data-theme="dark"] .heatmap__fbadge--government  { background: rgba(52,211,153,0.25); }
+[data-theme="dark"] .heatmap__fbadge--regional    { background: rgba(167,139,250,0.25); }
+[data-theme="dark"] .heatmap__fbadge--birthday    { background: rgba(244,114,182,0.3); }
+[data-theme="dark"] .heatmap__fbadge--anniversary { background: rgba(251,113,133,0.3); }
+
+/* Festival cell rings — dark mode (brighter glow) */
+[data-theme="dark"] .heatmap__cell--fest-festival {
+  box-shadow: inset 0 0 0 1.8px rgba(251,191,36,0.55), 0 0 10px rgba(251,191,36,0.12);
+}
+[data-theme="dark"] .heatmap__cell--fest-national {
+  box-shadow: inset 0 0 0 1.8px rgba(96,165,250,0.55), 0 0 10px rgba(96,165,250,0.12);
+}
+[data-theme="dark"] .heatmap__cell--fest-government {
+  box-shadow: inset 0 0 0 1.8px rgba(52,211,153,0.55), 0 0 10px rgba(52,211,153,0.12);
+}
+[data-theme="dark"] .heatmap__cell--fest-regional {
+  box-shadow: inset 0 0 0 1.8px rgba(167,139,250,0.55), 0 0 10px rgba(167,139,250,0.12);
+}
+[data-theme="dark"] .heatmap__cell--fest-birthday {
+  box-shadow: inset 0 0 0 1.8px rgba(244,114,182,0.55), 0 0 12px rgba(244,114,182,0.15);
+  background: linear-gradient(145deg, rgba(244,114,182,0.08), rgba(244,114,182,0.14)) !important;
+}
+[data-theme="dark"] .heatmap__cell--fest-birthday .heatmap__num { color: #f472b6 !important; }
+[data-theme="dark"] .heatmap__cell--fest-anniversary {
+  box-shadow: inset 0 0 0 1.8px rgba(251,113,133,0.55), 0 0 12px rgba(251,113,133,0.15);
+  background: linear-gradient(145deg, rgba(251,113,133,0.08), rgba(251,113,133,0.14)) !important;
+}
+[data-theme="dark"] .heatmap__cell--fest-anniversary .heatmap__num { color: #fb7185 !important; }
+
+/* No-spend badge — dark mode */
+[data-theme="dark"] .heatmap__no-spend-badge {
+  color: #34d399;
+  background: linear-gradient(135deg, rgba(52,211,153,0.12), rgba(52,211,153,0.06));
+  border-color: rgba(52,211,153,0.2);
+}
+
+/* Amount label — dark mode */
+[data-theme="dark"] .heatmap__amt {
+  color: rgba(255,255,255,0.55);
+}
+
+/* Tamil date — dark mode (WCAG AA: #94a3b8 on #1e293b = 4.6:1) */
+[data-theme="dark"] .heatmap__tdate {
+  color: #94a3b8;
+  opacity: 1;
+}
+
+/* Suba Muhurtam — dark mode */
+[data-theme="dark"] .heatmap__cell--suba {
+  box-shadow: inset 0 2.5px 0 0 rgba(251,191,36,0.55);
+}
+[data-theme="dark"] .heatmap__cell--suba.heatmap__cell--L0 {
+  box-shadow: inset 0 2.5px 0 0 rgba(251,191,36,0.4);
+}
+[data-theme="dark"] .heatmap__cell--avoid {
+  box-shadow: inset 0 2.5px 0 0 rgba(239,68,68,0.45);
+}
+
+/* Panchang Sun strip — dark mode */
+[data-theme="dark"] .panchang__sun-strip {
+  background: linear-gradient(135deg, rgba(251,191,36,0.1), rgba(245,158,11,0.05));
+  border-color: rgba(251,191,36,0.15);
+}
+[data-theme="dark"] .panchang__sun-item {
+  color: #fbbf24;
+}
+
+/* Panchang Kalam strip — dark mode */
+[data-theme="dark"] .panchang__kalam--rahu {
+  background: linear-gradient(135deg, rgba(239,68,68,0.1), rgba(239,68,68,0.05));
+  color: #f87171;
+  border-color: rgba(239,68,68,0.18);
+}
+[data-theme="dark"] .panchang__kalam--yama {
+  background: linear-gradient(135deg, rgba(245,158,11,0.1), rgba(245,158,11,0.05));
+  color: #fbbf24;
+  border-color: rgba(245,158,11,0.18);
+}
+[data-theme="dark"] .panchang__kalam--gulika {
+  background: linear-gradient(135deg, rgba(139,92,246,0.1), rgba(139,92,246,0.05));
+  color: #a78bfa;
+  border-color: rgba(139,92,246,0.18);
+}
+
+/* Suba/avoid badge — dark mode */
+[data-theme="dark"] .panchang__badge--suba {
+  background: linear-gradient(135deg, rgba(251,191,36,0.2), rgba(234,179,8,0.1));
+  color: #fbbf24;
+  border-color: rgba(251,191,36,0.25);
+}
+[data-theme="dark"] .panchang__badge--avoid {
+  background: linear-gradient(135deg, rgba(239,68,68,0.15), rgba(239,68,68,0.08));
+  color: #f87171;
+  border-color: rgba(239,68,68,0.2);
+}
 
 /* Festival chip strip — richer dark variants */
 [data-theme="dark"] .heatmap__fest-chip--festival   { background: rgba(245,158,11,0.12); color: #fbbf24; border-color: rgba(245,158,11,0.18); }
@@ -6620,11 +7009,210 @@ button:focus-visible {
 [data-theme="dark"] .heatmap__detail-event--anniversary { background: linear-gradient(135deg, rgba(251,113,133,0.14), rgba(225,29,72,0.07)); color: #fb7185; border-color: rgba(251,113,133,0.18); }
 
 /* Scale boxes — match dark intensity */
-[data-theme="dark"] .heatmap__scale-box--0 { background: rgba(30,41,59,0.6); border-color: rgba(148,163,184,0.1); }
-[data-theme="dark"] .heatmap__scale-box--1 { background: linear-gradient(150deg, rgba(37,211,102,0.08), rgba(37,211,102,0.2)); }
-[data-theme="dark"] .heatmap__scale-box--2 { background: linear-gradient(150deg, rgba(37,211,102,0.22), rgba(37,211,102,0.38)); }
-[data-theme="dark"] .heatmap__scale-box--3 { background: linear-gradient(150deg, rgba(37,211,102,0.38), rgba(37,211,102,0.55)); }
+[data-theme="dark"] .heatmap__scale-box--0 { background: rgba(30,41,59,0.95); border-color: rgba(148,163,184,0.08); }
+[data-theme="dark"] .heatmap__scale-box--1 { background: linear-gradient(150deg, rgba(37,211,102,0.14), rgba(37,211,102,0.26)); }
+[data-theme="dark"] .heatmap__scale-box--2 { background: linear-gradient(150deg, rgba(37,211,102,0.26), rgba(37,211,102,0.42)); }
+[data-theme="dark"] .heatmap__scale-box--3 { background: linear-gradient(150deg, rgba(37,211,102,0.42), rgba(37,211,102,0.6)); }
 [data-theme="dark"] .heatmap__scale-box--4 { background: linear-gradient(150deg, var(--color-primary), #22c55e); }
+[data-theme="dark"] .heatmap__scale-box--nosave {
+  background: linear-gradient(145deg, rgba(16,185,129,0.1), rgba(52,211,153,0.16));
+  border: 1.5px solid rgba(52,211,153,0.22);
+  box-shadow: inset 0 0 6px rgba(52,211,153,0.06);
+}
+
+/* ═══════════════════════════ Heatmap — Mobile Responsive ═════════════════ */
+
+/* ── Small phones (≤360px) — compact everything ── */
+@media (max-width: 360px) {
+  .daily-heatmap {
+    padding: 10px 8px;
+    gap: 6px;
+    border-radius: 14px;
+  }
+
+  .heatmap__header { gap: 4px; }
+
+  .heatmap__nav-btn {
+    width: 28px;
+    height: 28px;
+  }
+  .heatmap__nav-btn svg { width: 14px; height: 14px; }
+
+  .heatmap__title { font-size: 0.78rem; }
+  .heatmap__tamil-subtitle { font-size: 0.62rem; }
+
+  .heatmap__stats {
+    padding: 6px 6px;
+    gap: 0;
+    border-radius: 10px;
+  }
+  .heatmap__stat-value { font-size: 0.62rem; }
+  .heatmap__stat-label { font-size: 0.48rem; }
+  .heatmap__stat-divider { height: 22px; margin: 0 3px; }
+
+  .heatmap__grid {
+    gap: 2px;
+  }
+
+  .heatmap__wday {
+    font-size: 0.46rem;
+    padding: 2px 0 3px;
+    letter-spacing: 0.03em;
+  }
+
+  .heatmap__cell {
+    padding: 2px 1px 2px;
+    border-radius: 6px;
+    overflow: visible;
+  }
+
+  .heatmap__num {
+    font-size: 0.58rem;
+  }
+
+  .heatmap__tdate {
+    font-size: 0.4rem;
+    letter-spacing: 0;
+  }
+
+  .heatmap__amt { font-size: 0.36rem; }
+
+  .heatmap__fbadge {
+    width: 10px;
+    height: 10px;
+    font-size: 0.36rem;
+    top: -2px;
+    right: -2px;
+  }
+
+  .heatmap__cell--no-spend::after { font-size: 0.3rem; }
+
+  .heatmap__moon-icon { font-size: 0.45rem; }
+
+  .heatmap__scale-row { gap: 4px; }
+  .heatmap__scale { gap: 2px; font-size: 0.5rem; }
+  .heatmap__scale-box { width: 10px; height: 10px; border-radius: 3px; }
+  .heatmap__no-spend-badge { font-size: 0.5rem; padding: 2px 6px; }
+
+  .heatmap__moon-legend { gap: 4px; }
+  .heatmap__moon-chip { padding: 3px 6px; font-size: 0.56rem; gap: 3px; }
+  .heatmap__moon-chip-icon { font-size: 0.7rem; }
+
+  .heatmap__fest-chip { padding: 4px 7px; border-radius: 8px; }
+  .heatmap__fest-chip-name { font-size: 0.56rem; }
+  .heatmap__fest-chip-date { font-size: 0.46rem; }
+  .heatmap__fest-chip-emoji { font-size: 0.72rem; }
+
+  .heatmap__day-detail { padding: 10px; border-radius: 12px; }
+  .heatmap__detail-date { font-size: 0.75rem; }
+
+  .panchang-card { padding: 8px 10px; gap: 8px; border-radius: 10px; }
+  .panchang__moon-orb { width: 34px; height: 34px; font-size: 1.1rem; }
+  .panchang__month { font-size: 0.75rem; }
+  .panchang__year { font-size: 0.56rem; }
+  .panchang__thithi { font-size: 0.62rem; }
+}
+
+/* ── Standard phones (361–414px) ── */
+@media (min-width: 361px) and (max-width: 414px) {
+  .daily-heatmap {
+    padding: 12px 10px;
+    gap: 8px;
+    border-radius: 16px;
+  }
+
+  .heatmap__nav-btn { width: 30px; height: 30px; }
+
+  .heatmap__title { font-size: 0.84rem; }
+
+  .heatmap__stats { padding: 8px 8px; }
+  .heatmap__stat-value { font-size: 0.68rem; }
+  .heatmap__stat-label { font-size: 0.52rem; }
+  .heatmap__stat-divider { margin: 0 4px; }
+
+  .heatmap__grid {
+    gap: 3px;
+  }
+
+  .heatmap__wday {
+    font-size: 0.5rem;
+    padding: 3px 0 4px;
+  }
+
+  .heatmap__cell {
+    padding: 3px 1px 2px;
+    overflow: visible;
+  }
+
+  .heatmap__num { font-size: 0.62rem; }
+  .heatmap__tdate { font-size: 0.44rem; }
+  .heatmap__amt { font-size: 0.38rem; }
+
+  .heatmap__fbadge { width: 12px; height: 12px; font-size: 0.4rem; }
+
+  .heatmap__scale-box { width: 12px; height: 12px; }
+  .heatmap__no-spend-badge { font-size: 0.54rem; }
+
+  .heatmap__day-detail { padding: 12px; }
+}
+
+/* ── Mid-size phones (415–480px) ── */
+@media (min-width: 415px) and (max-width: 480px) {
+  .daily-heatmap {
+    padding: 14px 12px;
+    gap: 8px;
+  }
+
+  .heatmap__cell {
+    overflow: visible;
+  }
+
+  .heatmap__grid {
+    gap: 3px;
+  }
+
+  .heatmap__num { font-size: 0.66rem; }
+  .heatmap__tdate { font-size: 0.46rem; }
+}
+
+/* ── Tablets & desktop (768px+) ── */
+@media (min-width: 768px) {
+  .daily-heatmap {
+    padding: 20px;
+    gap: 12px;
+    border-radius: 20px;
+    max-width: 600px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  .heatmap__grid { gap: 5px; }
+
+  .heatmap__cell {
+    border-radius: var(--radius-md);
+    padding: 5px 3px 4px;
+  }
+
+  .heatmap__num { font-size: 0.78rem; }
+  .heatmap__tdate { font-size: 0.54rem; }
+  .heatmap__wday { font-size: 0.6rem; }
+
+  .heatmap__title { font-size: 1rem; }
+  .heatmap__tamil-subtitle { font-size: 0.78rem; }
+
+  .heatmap__stat-value { font-size: 0.85rem; }
+  .heatmap__stat-label { font-size: 0.62rem; }
+}
+
+/* ── Desktop cap (1024px+) ── */
+@media (min-width: 1024px) {
+  .daily-heatmap,
+  .heatmap__day-detail {
+    max-width: 600px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+}
 
 /* ── Income vs Expense Bar Chart ─────────────────────────────────────────── */
 .ie-bar-chart {
@@ -6957,6 +7545,390 @@ button:focus-visible {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
+}
+
+/* ── Danger Zone ─────────────────────────────────────────────────────────── */
+.settings-danger-zone {
+  margin-top: 4px;
+}
+
+.danger-zone-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(239, 68, 68, 0.2);
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.04), rgba(220, 38, 38, 0.02));
+}
+
+.danger-zone-card__info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.danger-zone-card__title {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.danger-zone-card__desc {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+@media (max-width: 380px) {
+  .danger-zone-card {
+    flex-direction: column;
+    align-items: stretch;
+    text-align: center;
+    gap: 10px;
+    padding: 12px;
+  }
+  .danger-btn {
+    justify-content: center;
+  }
+}
+
+.danger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #fff;
+  background: linear-gradient(135deg, #ef4444, #dc2626);
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.2s ease;
+}
+.danger-btn:hover {
+  background: linear-gradient(135deg, #dc2626, #b91c1c);
+  box-shadow: 0 4px 12px rgba(239, 68, 68, 0.3);
+  transform: translateY(-1px);
+}
+.danger-btn:active {
+  transform: scale(0.96);
+}
+
+/* ── Reset Data Modal ────────────────────────────────────────────────────── */
+.modal-card--danger {
+  border: 1.5px solid rgba(239, 68, 68, 0.25);
+  overflow: hidden;
+}
+
+.modal-header--danger {
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.08), rgba(220, 38, 38, 0.04));
+  border-bottom: 1px solid rgba(239, 68, 68, 0.12);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 20px 20px 14px;
+  text-align: center;
+}
+
+.reset-modal__icon {
+  font-size: 2rem;
+  line-height: 1;
+}
+
+.modal-header--danger h3 {
+  color: var(--color-danger);
+  font-size: 1.05rem;
+}
+
+.reset-modal__warning {
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  margin-bottom: 10px;
+  line-height: 1.5;
+}
+
+.reset-modal__list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.reset-modal__list li {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  padding: 6px 10px;
+  background: rgba(239, 68, 68, 0.04);
+  border-radius: 8px;
+  border-left: 3px solid rgba(239, 68, 68, 0.3);
+}
+
+.reset-modal__confirm-text {
+  font-size: 0.8rem;
+  color: var(--text-primary);
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.reset-modal__input {
+  width: 100%;
+  padding: 10px 14px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  letter-spacing: 0.15em;
+  text-align: center;
+  border: 2px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--bg-muted);
+  color: var(--text-primary);
+  outline: none;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  font-family: inherit;
+}
+
+.reset-modal__input:focus {
+  border-color: var(--color-danger);
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.12);
+}
+
+.reset-modal__input::placeholder {
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  opacity: 0.5;
+}
+
+.primary-btn--danger {
+  background: var(--color-danger) !important;
+  color: #fff !important;
+}
+.primary-btn--danger:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  transform: none !important;
+}
+.primary-btn--danger:not(:disabled):hover {
+  background: #dc2626 !important;
+  box-shadow: 0 4px 14px rgba(239, 68, 68, 0.3);
+}
+
+/* Dark mode danger zone */
+[data-theme="dark"] .danger-zone-card {
+  border-color: rgba(248, 113, 113, 0.2);
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.06), rgba(220, 38, 38, 0.03));
+}
+
+[data-theme="dark"] .danger-btn {
+  background: linear-gradient(135deg, #dc2626, #b91c1c);
+}
+
+[data-theme="dark"] .modal-card--danger {
+  border-color: rgba(248, 113, 113, 0.2);
+}
+
+[data-theme="dark"] .modal-header--danger {
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.1), rgba(220, 38, 38, 0.05));
+  border-bottom-color: rgba(248, 113, 113, 0.1);
+}
+
+[data-theme="dark"] .reset-modal__list li {
+  background: rgba(239, 68, 68, 0.06);
+  border-left-color: rgba(248, 113, 113, 0.35);
+}
+
+[data-theme="dark"] .reset-modal__input {
+  background: rgba(15, 23, 42, 0.6);
+  border-color: rgba(148, 163, 184, 0.15);
+}
+
+[data-theme="dark"] .reset-modal__input:focus {
+  border-color: #f87171;
+  box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.15);
+}
+
+/* ═══════════════════════════ Guest Mode & Privacy ════════════════════════ */
+
+/* ── Guest Mode Button ── */
+.guest-mode-btn--active {
+  color: var(--color-warning) !important;
+  background: rgba(245, 158, 11, 0.12);
+}
+.guest-mode-btn--active:hover {
+  background: rgba(245, 158, 11, 0.2);
+}
+
+/* ── Guest Mode Blur ── */
+.guest-mode .guest-blur {
+  filter: blur(6px);
+  user-select: none;
+  pointer-events: none;
+  transition: filter 0.3s ease;
+}
+.guest-mode .guest-blur:hover {
+  filter: blur(6px); /* keep blurred even on hover */
+}
+
+/* Hide amounts in hero card during guest mode */
+.guest-mode .balance-hero__amount,
+.guest-mode .balance-hero__metric-value,
+.guest-mode .stat-tile__value,
+.guest-mode .chat-bubble__amount,
+.guest-mode .chat-bubble__desc,
+.guest-mode .chat-bubble__balance,
+.guest-mode .chat-day-total,
+.guest-mode .day-total__debit,
+.guest-mode .day-total__credit {
+  filter: blur(6px);
+  user-select: none;
+}
+
+/* Guest mode banner at top of content */
+.guest-mode .tab-panel--active::before {
+  content: "👤 Guest Mode — Details Hidden";
+  display: block;
+  text-align: center;
+  padding: 6px 12px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #92400e;
+  background: linear-gradient(135deg, rgba(251,191,36,0.15), rgba(245,158,11,0.08));
+  border: 1px solid rgba(245,158,11,0.2);
+  border-radius: 8px;
+  margin-bottom: 10px;
+}
+
+[data-theme="dark"] .guest-mode .tab-panel--active::before {
+  color: #fbbf24;
+  background: linear-gradient(135deg, rgba(251,191,36,0.1), rgba(245,158,11,0.05));
+  border-color: rgba(251,191,36,0.15);
+}
+
+/* ── Private Transactions ── */
+.private-badge {
+  font-size: 0.65em;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+.private-badge-inline {
+  font-size: 0.7em;
+  margin-left: 4px;
+}
+
+.history-item--private {
+  border-left: 3px solid rgba(99, 102, 241, 0.4);
+}
+
+[data-theme="dark"] .history-item--private {
+  border-left-color: rgba(129, 140, 248, 0.4);
+}
+
+/* ── Private Locked Card ── */
+.private-locked-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  margin: 4px 0;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.06), rgba(139, 92, 246, 0.04));
+  border: 1.5px dashed rgba(99, 102, 241, 0.25);
+  cursor: pointer;
+  transition: all 0.2s ease;
+  animation: fadeInPanel 0.3s ease;
+}
+
+.private-locked-card:hover {
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.1), rgba(139, 92, 246, 0.07));
+  border-color: rgba(99, 102, 241, 0.4);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(99, 102, 241, 0.1);
+}
+
+.private-locked-card:active {
+  transform: scale(0.98);
+}
+
+.private-locked-card__icon {
+  font-size: 1.3rem;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.private-locked-card__info {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+}
+
+.private-locked-card__title {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.private-locked-card__sub {
+  font-size: 0.65rem;
+  color: var(--text-muted);
+}
+
+.private-locked-card__amount {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-faint);
+  filter: blur(4px);
+  user-select: none;
+}
+
+/* ── Chat Private Bubble ── */
+.chat-bubble--private {
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.08), rgba(139, 92, 246, 0.05)) !important;
+  border: 1.5px dashed rgba(99, 102, 241, 0.3) !important;
+  cursor: pointer;
+}
+.chat-bubble--private:hover {
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.14), rgba(139, 92, 246, 0.08)) !important;
+  border-color: rgba(99, 102, 241, 0.5) !important;
+}
+.chat-bubble--private .chat-bubble__amount {
+  color: rgba(99, 102, 241, 0.7) !important;
+  filter: none !important;
+}
+.chat-bubble--private .chat-bubble__desc {
+  color: var(--text-muted) !important;
+  font-style: italic;
+  filter: none !important;
+}
+
+/* Private button in chat actions */
+.chat-bubble-action-btn--private {
+  color: var(--color-primary) !important;
+  font-size: 0.68rem;
+}
+
+/* Dark mode private styles */
+[data-theme="dark"] .private-locked-card {
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.08), rgba(139, 92, 246, 0.05));
+  border-color: rgba(129, 140, 248, 0.2);
+}
+[data-theme="dark"] .private-locked-card:hover {
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.14), rgba(139, 92, 246, 0.08));
+  border-color: rgba(129, 140, 248, 0.35);
+}
+[data-theme="dark"] .chat-bubble--private {
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.1), rgba(139, 92, 246, 0.06)) !important;
+  border-color: rgba(129, 140, 248, 0.2) !important;
 }
 
 /* ── Toggle Switch ────────────────────────────────────────────────────────── */
@@ -10935,6 +11907,119 @@ textarea.chat-input::placeholder {
   background: rgba(245, 158, 11, 0.1);
 }
 
+/* Active (notifications granted) */
+.water-notif-banner--active {
+  background: rgba(16, 185, 129, 0.06);
+  border-color: rgba(16, 185, 129, 0.15);
+  color: #059669;
+  font-size: 0.72rem;
+}
+
+.water-notif-banner__btn--setup {
+  border-color: #059669 !important;
+  color: #059669 !important;
+  font-size: 0.72rem !important;
+}
+
+/* Upgrade banner: permission granted but push not subscribed */
+.water-notif-banner--upgrade {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.06), rgba(168, 85, 247, 0.06));
+  border-color: rgba(59, 130, 246, 0.2);
+  color: #1e40af;
+}
+
+.water-notif-banner__upgrade-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.water-notif-banner__upgrade-hint {
+  font-size: 0.7rem;
+  opacity: 0.7;
+}
+
+.water-notif-banner--upgrade .water-notif-banner__btn--push {
+  width: 100%;
+  padding: 8px 14px;
+  font-size: 0.85rem !important;
+  font-weight: 700;
+  text-align: center;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #2563eb, #7c3aed);
+  color: #fff !important;
+  border: none !important;
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.water-notif-banner--upgrade .water-notif-banner__btn--push:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
+}
+
+.water-notif-banner--upgrade .water-notif-banner__btn--push:active {
+  transform: scale(0.97);
+}
+
+[data-theme="dark"] .water-notif-banner--upgrade {
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.1), rgba(168, 85, 247, 0.08));
+  border-color: rgba(59, 130, 246, 0.25);
+  color: #93c5fd;
+}
+
+[data-theme="dark"] .water-notif-banner__upgrade-hint {
+  color: #94a3b8;
+}
+
+/* Push notifications active (rocket mode 🚀) */
+.water-notif-banner--push {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.08), rgba(59, 130, 246, 0.06));
+  border-color: rgba(59, 130, 246, 0.2);
+  color: #2563eb;
+}
+
+.water-notif-banner__btn--push {
+  border-color: #2563eb !important;
+  color: #2563eb !important;
+  font-size: 0.72rem !important;
+  font-weight: 600;
+  animation: push-glow 2s ease-in-out infinite;
+}
+
+@keyframes push-glow {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0); }
+  50% { box-shadow: 0 0 6px 1px rgba(59, 130, 246, 0.2); }
+}
+
+.water-notif-banner__actions {
+  display: flex;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+
+[data-theme="dark"] .water-notif-banner--active {
+  background: rgba(16, 185, 129, 0.08);
+  border-color: rgba(16, 185, 129, 0.2);
+  color: #34d399;
+}
+[data-theme="dark"] .water-notif-banner__btn--setup {
+  border-color: #34d399 !important;
+  color: #34d399 !important;
+}
+[data-theme="dark"] .water-notif-banner--push {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.08), rgba(59, 130, 246, 0.08));
+  border-color: rgba(59, 130, 246, 0.25);
+  color: #60a5fa;
+}
+[data-theme="dark"] .water-notif-banner__btn--push {
+  border-color: #60a5fa !important;
+  color: #60a5fa !important;
+}
+
 /* Dark mode overrides */
 [data-theme="dark"] .water-rotation-card {
   background: var(--card-bg, #1e293b);
@@ -10966,6 +12051,144 @@ textarea.chat-input::placeholder {
 [data-theme="dark"] .water-notif-banner {
   background: rgba(245, 158, 11, 0.12);
   border-color: rgba(245, 158, 11, 0.25);
+}
+
+/* ═══════════════════════════ Notification Setup Guide ═════════════════════════ */
+
+.notif-guide-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+.notif-guide-overlay--visible { opacity: 1; }
+
+.notif-guide {
+  background: var(--bg-primary, #fff);
+  border-radius: 16px;
+  max-width: 380px;
+  width: 100%;
+  overflow: hidden;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+  transform: translateY(10px);
+  transition: transform 0.3s ease;
+}
+.notif-guide-overlay--visible .notif-guide { transform: translateY(0); }
+
+.notif-guide__header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 18px 20px 12px;
+  border-bottom: 1px solid var(--border-color, rgba(0,0,0,0.06));
+}
+.notif-guide__icon { font-size: 1.5rem; }
+.notif-guide__title {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text-primary, #1e293b);
+  margin: 0;
+}
+
+.notif-guide__body { padding: 16px 20px; }
+
+.notif-guide__success {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: #059669;
+  margin: 0 0 10px;
+}
+
+.notif-guide__info {
+  font-size: 0.82rem;
+  color: var(--text-secondary, #64748b);
+  line-height: 1.5;
+  margin: 0 0 14px;
+}
+
+.notif-guide__steps {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.notif-guide__step {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.notif-guide__step-num {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--color-primary, #25d366);
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.notif-guide__step div {
+  flex: 1;
+  min-width: 0;
+}
+.notif-guide__step strong {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-primary, #1e293b);
+  margin-bottom: 2px;
+}
+.notif-guide__step p {
+  font-size: 0.72rem;
+  color: var(--text-secondary, #64748b);
+  margin: 0;
+  line-height: 1.4;
+}
+
+.notif-guide__note {
+  font-size: 0.72rem;
+  color: var(--text-secondary, #64748b);
+  line-height: 1.5;
+  padding: 10px 12px;
+  background: rgba(59, 130, 246, 0.05);
+  border-radius: 10px;
+  border: 1px solid rgba(59, 130, 246, 0.1);
+}
+
+.notif-guide__close {
+  display: block;
+  width: 100%;
+  padding: 14px;
+  border: none;
+  background: var(--color-primary, #25d366);
+  color: #fff;
+  font-size: 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+  letter-spacing: 0.01em;
+}
+.notif-guide__close:hover { opacity: 0.9; }
+
+/* Dark mode */
+[data-theme="dark"] .notif-guide {
+  background: var(--card-bg, #1e293b);
+}
+[data-theme="dark"] .notif-guide__success { color: #34d399; }
+[data-theme="dark"] .notif-guide__note {
+  background: rgba(59, 130, 246, 0.08);
+  border-color: rgba(59, 130, 246, 0.15);
 }
 
 [data-theme="dark"] .water-history-item__icon--completed {

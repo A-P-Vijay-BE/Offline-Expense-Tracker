@@ -12,3 +12,17 @@ export const appSettings = {
   currency: "INR",
   locale: "en-IN",
 };
+
+// ── Web Push Configuration ─────────────────────────────────────────────────
+// These enable REAL background push notifications via Cloudflare Worker.
+// Generate keys with: cd cloudflare-worker && node generate-vapid-keys.mjs
+export const pushConfig = {
+  /** VAPID public key (base64url, 65-byte uncompressed EC P-256 point) */
+  vapidPublicKey: import.meta.env.VITE_VAPID_PUBLIC_KEY || "",
+
+  /** Cloudflare Worker URL (e.g., "https://water-reminder-push.your-name.workers.dev") */
+  workerUrl: import.meta.env.VITE_PUSH_WORKER_URL || "",
+
+  /** API key for authenticating with the Worker */
+  apiKey: import.meta.env.VITE_PUSH_API_KEY || "",
+};

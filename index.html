@@ -9,7 +9,7 @@
     <meta name="color-scheme" content="light dark" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.cloudfunctions.net wss://*.firebaseio.com; img-src 'self' blob: data:; worker-src 'self' blob:; font-src 'self' https://fonts.gstatic.com;"
+      content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.cloudfunctions.net wss://*.firebaseio.com https://*.workers.dev; img-src 'self' blob: data:; worker-src 'self' blob:; font-src 'self' https://fonts.gstatic.com;"
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -293,6 +293,22 @@
             </svg>
           </button>
           <button
+            id="guestModeBtn"
+            type="button"
+            class="icon-btn guest-mode-btn"
+            title="Guest Mode"
+            aria-label="Toggle guest mode"
+            aria-pressed="false"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="guest-icon--off">
+              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>
+            </svg>
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="guest-icon--on" style="display:none">
+              <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/>
+              <line x1="1" y1="1" x2="23" y2="23"/>
+            </svg>
+          </button>
+          <button
             id="settingsBtn"
             type="button"
             class="icon-btn"
@@ -426,6 +442,18 @@
             </select>
           </div>
           <hr class="settings-divider" />
+          <h3 class="settings-section-title">🔒 Privacy</h3>
+          <div class="settings-item">
+            <label class="settings-item__label" for="guestModeSettingToggle">
+              <span class="settings-item__text">Guest Mode</span>
+              <span class="settings-item__desc">Hide all transaction details — only totals visible</span>
+            </label>
+            <input type="checkbox" id="guestModeSettingToggle" class="toggle-switch" />
+          </div>
+          <p class="settings-section-desc" style="margin-top: -4px; font-size: 0.68rem; opacity: 0.7;">
+            💡 Tip: Type <strong>"private"</strong> or <strong>🔒</strong> in a chat entry to mark it as private. Private entries require biometric unlock to view.
+          </p>
+          <hr class="settings-divider" />
           <h3 class="settings-section-title">Data Management</h3>
           <div class="settings-actions">
             <button id="exportCsvBtn" class="secondary-btn">Export CSV</button>
@@ -443,8 +471,51 @@
             <p class="empty-state">No activity recorded yet.</p>
           </div>
           <button type="button" id="loadMoreAuditBtn" class="link-btn audit-log__load-more hidden">Load more</button>
+          <hr class="settings-divider" />
+          <h3 class="settings-section-title" style="color: var(--color-danger);">⚠️ Danger Zone</h3>
+          <p class="settings-section-desc">Irreversible actions — be careful</p>
+          <div class="settings-danger-zone">
+            <div class="danger-zone-card">
+              <div class="danger-zone-card__info">
+                <span class="danger-zone-card__title">Reset All Data</span>
+                <span class="danger-zone-card__desc">Permanently delete all expenses, accounts, budgets, recurring entries &amp; water rotation data from this device. This cannot be undone.</span>
+              </div>
+              <button type="button" id="resetAllDataBtn" class="danger-btn">
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/>
+                </svg>
+                Reset Everything
+              </button>
+            </div>
+          </div>
         </div>
       </aside>
+
+      <!-- ── Reset Data Confirmation Modal ─────────────────────────── -->
+      <div id="resetDataModal" class="modal-overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="resetModalTitle">
+        <div class="modal-card modal-card--danger">
+          <div class="modal-header modal-header--danger">
+            <div class="reset-modal__icon">🗑️</div>
+            <h3 id="resetModalTitle">Delete All Data?</h3>
+          </div>
+          <div class="modal-body">
+            <p class="reset-modal__warning">This will <strong>permanently delete</strong> all your data:</p>
+            <ul class="reset-modal__list">
+              <li>💰 All expenses &amp; income entries</li>
+              <li>🏦 All bank accounts</li>
+              <li>📊 Budgets &amp; recurring payments</li>
+              <li>💧 Water rotation data</li>
+              <li>📋 Activity log</li>
+            </ul>
+            <p class="reset-modal__confirm-text">Type <strong>DELETE</strong> below to confirm:</p>
+            <input type="text" id="resetConfirmInput" class="reset-modal__input" placeholder="Type DELETE here" autocomplete="off" spellcheck="false" />
+          </div>
+          <div class="modal-footer">
+            <button type="button" id="resetConfirmBtn" class="primary-btn primary-btn--danger" disabled>Delete All Data</button>
+            <button type="button" id="resetCancelBtn" class="secondary-btn">Cancel</button>
+          </div>
+        </div>
+      </div>
 
       <!-- ── Tab Panels ────────────────────────────────────────────── -->
 

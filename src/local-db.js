@@ -269,3 +269,22 @@ export async function putSetting(key, value) {
   const db = await dbPromise;
   await db.put(SETTINGS_STORE, { key, value });
 }
+
+// ── Reset All Data ─────────────────────────────────────────────────
+export async function resetAllData() {
+  const db = await dbPromise;
+  const tx = db.transaction(
+    [STORE_NAME, ACCOUNTS_STORE, BUDGETS_STORE, RECURRING_STORE, SETTINGS_STORE, WATER_ROTATIONS_STORE, "auditLog"],
+    "readwrite"
+  );
+  await Promise.all([
+    tx.objectStore(STORE_NAME).clear(),
+    tx.objectStore(ACCOUNTS_STORE).clear(),
+    tx.objectStore(BUDGETS_STORE).clear(),
+    tx.objectStore(RECURRING_STORE).clear(),
+    tx.objectStore(SETTINGS_STORE).clear(),
+    tx.objectStore(WATER_ROTATIONS_STORE).clear(),
+    tx.objectStore("auditLog").clear(),
+    tx.done,
+  ]);
+}
