@@ -5,6 +5,7 @@
 //   POST /subscribe    — Register push subscription + rotation schedules
 //   POST /unsubscribe  — Remove a user's subscription
 //   POST /sync         — Update a user's rotation schedules
+//   POST /test-push    — Send immediate test push to a user (for testing)
 //   GET  /remind       — Cron endpoint: check schedules & send pushes
 //   GET  /health       — Health check
 //
@@ -159,6 +160,38 @@ function currentTimeIST() {
 }
 
 /**
+ * Get IST time N hours ago as "HH:MM".
+ * Used to define the time-window for each cron run.
+ * @param {number} hours
+ * @returns {string}
+ */
+function subtractHoursIST(hours) {
+  const now = new Date();
+  const istMs = now.getTime() + (5.5 * 60 * 60 * 1000) - (hours * 60 * 60 * 1000);
+  const ist = new Date(istMs);
+  return ist.toISOString().slice(11, 16);
+}
+
+/**
+ * Check if a time "HH:MM" falls within a window [start, end].
+ * Handles midnight wraparound (e.g., start="23:30", end="02:30").
+ *
+ * @param {string} time — "HH:MM" to check
+ * @param {string} start — window start "HH:MM"
+ * @param {string} end — window end "HH:MM"
+ * @returns {boolean}
+ */
+function isTimeInWindow(time, start, end) {
+  if (start <= end) {
+    // Normal window: e.g., ["14:30", "17:30"]
+    return time >= start && time <= end;
+  }
+  // Midnight wraparound: e.g., ["23:30", "02:30"]
+  // Time is in window if it's >= start OR <= end
+  return time >= start || time <= end;
+}
+
+/**
  * Check if a rotation is due today based on its anchor date and cycle.
  * Works even if the user hasn't opened the app for weeks.
  *
@@ -232,13 +265,18 @@ async function handleSubscribe(request, env) {
     return jsonResponse({ error: "Invalid push subscription (missing keys)" }, 400, request, env);
   }
 
-  // Store in KV
+  // Read existing data to preserve lastPushDates history
+  const existing = await env.PUSH_SUBS.get(`user:${userId}`, { type: "json" });
+
+  // Store in KV — clear expired flag on re-subscribe
   const data = {
     subscription,
     rotations: rotations || [],
-    subscribedAt: new Date().toISOString(),
+    subscribedAt: existing?.subscribedAt || new Date().toISOString(),
     updatedAt: new Date().toISOString(),
-    lastPushDate: null,
+    lastPushDate: existing?.lastPushDate || null,
+    lastPushDates: existing?.lastPushDates || {},
+    subscriptionExpired: false, // Clear expired flag on re-subscribe
   };
 
   await env.PUSH_SUBS.put(`user:${userId}`, JSON.stringify(data), {
@@ -297,16 +335,25 @@ async function handleSync(request, env) {
 
 /**
  * GET /remind — Cron endpoint. Check all users, send push to those with turns today.
+ *
+ * KEY FIX: Uses per-rotation dedup (not per-user). The cron runs every 3 hours,
+ * and each run only pushes for rotations whose reminderTime falls within the
+ * window [currentTime - 3h, currentTime]. This ensures each rotation fires
+ * its notification at the correct time, and multiple rotations with different
+ * times each get their own push.
  */
 async function handleRemind(request, env) {
   const today = todayIST();
   const currentTime = currentTimeIST();
   console.log(`[Remind] Running for ${today} at ${currentTime} IST`);
 
+  // Calculate the time-window start (3 hours ago) for this cron run.
+  // Only send push for reminders whose time falls in this window.
+  const windowStart = subtractHoursIST(3);
+
   // List all user subscriptions from KV
   let cursor = null;
   const results = { sent: 0, skipped: 0, errors: 0, expired: 0, total: 0 };
-  const expiredUsers = [];
 
   do {
     const listResult = await env.PUSH_SUBS.list({
@@ -324,30 +371,28 @@ async function handleRemind(request, env) {
         continue;
       }
 
-      // Check if already pushed today (prevent duplicates)
-      if (userData.lastPushDate === today) {
+      // Skip expired subscriptions (marked by previous failed push)
+      if (userData.subscriptionExpired) {
         results.skipped++;
         continue;
       }
 
-      // Check if any rotation is due today
-      const hasTurnToday = userData.rotations.some((rot) =>
-        isRotationDueToday(rot, today)
-      );
-
-      if (!hasTurnToday) {
-        results.skipped++;
-        continue;
-      }
-
-      // Check if at least one rotation's reminder time has passed
-      const hasTimePassed = userData.rotations.some((rot) => {
+      // Per-rotation dedup: only push for rotations not already pushed today
+      const pushedRotations = userData.lastPushDates || {};
+      const dueRotations = userData.rotations.filter((rot) => {
         if (!isRotationDueToday(rot, today)) return false;
+
+        const rotKey = rot.id || rot.name;
+        if (pushedRotations[rotKey] === today) return false; // Already pushed
+
         const reminderTime = rot.reminderTime || "17:30";
-        return currentTime >= reminderTime;
+        // Check if reminder time falls in the cron's 3-hour window.
+        // Handle midnight wraparound: when windowStart > currentTime
+        // (e.g., window ["23:30", "02:30"]), use OR instead of AND.
+        return isTimeInWindow(reminderTime, windowStart, currentTime);
       });
 
-      if (!hasTimePassed) {
+      if (dueRotations.length === 0) {
         results.skipped++;
         continue;
       }
@@ -358,14 +403,31 @@ async function handleRemind(request, env) {
       if (pushResult.success) {
         results.sent++;
 
-        // Mark as pushed today
+        // Mark each due rotation as pushed today (per-rotation dedup)
+        for (const rot of dueRotations) {
+          const rotKey = rot.id || rot.name;
+          pushedRotations[rotKey] = today;
+        }
+        // Clean old entries: remove any keys not for today
+        for (const k of Object.keys(pushedRotations)) {
+          if (pushedRotations[k] !== today) delete pushedRotations[k];
+        }
+        userData.lastPushDates = pushedRotations;
+        // Keep legacy field for backwards compat
         userData.lastPushDate = today;
+
         await env.PUSH_SUBS.put(key.name, JSON.stringify(userData), {
           expirationTtl: 90 * 24 * 60 * 60,
         });
       } else if (pushResult.error === "subscription_expired") {
         results.expired++;
-        expiredUsers.push(key.name);
+        // DON'T delete — mark as expired so the app can detect and re-subscribe
+        userData.subscriptionExpired = true;
+        userData.expiredAt = new Date().toISOString();
+        await env.PUSH_SUBS.put(key.name, JSON.stringify(userData), {
+          expirationTtl: 90 * 24 * 60 * 60,
+        });
+        console.log(`[Remind] Subscription expired for ${key.name} — marked (not deleted)`);
       } else {
         results.errors++;
         console.error(`[Remind] Push failed for ${key.name}: ${pushResult.error}`);
@@ -375,14 +437,40 @@ async function handleRemind(request, env) {
     cursor = listResult.list_complete ? null : listResult.cursor;
   } while (cursor);
 
-  // Clean up expired subscriptions
-  for (const key of expiredUsers) {
-    await env.PUSH_SUBS.delete(key);
-    console.log(`[Remind] Cleaned up expired subscription: ${key}`);
+  console.log(`[Remind] Done: ${JSON.stringify(results)}`);
+  return jsonResponse({ ...results, date: today, time: currentTime, windowStart }, 200, request, env);
+}
+
+/**
+ * POST /test-push — Send an immediate test push to a specific user.
+ * Useful for verifying the push pipeline end-to-end.
+ * Requires API_KEY auth.
+ */
+async function handleTestPush(request, env) {
+  const body = await request.json();
+  const { userId } = body;
+
+  if (!userId) {
+    return jsonResponse({ error: "Missing userId" }, 400, request, env);
   }
 
-  console.log(`[Remind] Done: ${JSON.stringify(results)}`);
-  return jsonResponse({ ...results, date: today, time: currentTime }, 200, request, env);
+  const userData = await env.PUSH_SUBS.get(`user:${userId}`, { type: "json" });
+  if (!userData?.subscription) {
+    return jsonResponse({ error: "User not subscribed or no subscription found" }, 404, request, env);
+  }
+
+  if (userData.subscriptionExpired) {
+    return jsonResponse({ error: "Subscription is expired — re-open the app to re-subscribe" }, 410, request, env);
+  }
+
+  console.log(`[TestPush] Sending test push to ${userId}`);
+  const pushResult = await sendWebPush(userData.subscription, env);
+
+  if (pushResult.success) {
+    return jsonResponse({ success: true, message: "Test push sent! Check your phone 📱" }, 200, request, env);
+  } else {
+    return jsonResponse({ success: false, error: pushResult.error }, 500, request, env);
+  }
 }
 
 /**
@@ -443,7 +531,7 @@ export default {
       }
 
       // App endpoints (require API key)
-      if (["/subscribe", "/unsubscribe", "/sync"].includes(pathname)) {
+      if (["/subscribe", "/unsubscribe", "/sync", "/test-push"].includes(pathname)) {
         if (request.method !== "POST") {
           return jsonResponse({ error: "Method not allowed" }, 405, request, env);
         }
@@ -457,6 +545,8 @@ export default {
             return handleUnsubscribe(request, env);
           case "/sync":
             return handleSync(request, env);
+          case "/test-push":
+            return handleTestPush(request, env);
         }
       }
 

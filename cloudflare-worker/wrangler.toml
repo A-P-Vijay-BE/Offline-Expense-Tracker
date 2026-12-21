@@ -28,7 +28,13 @@ ALLOWED_ORIGINS = "https://my-personal-expenses-85d9c.web.app,https://my-persona
 binding = "PUSH_SUBS"
 id = "d0068f01532d4f8d8c19898ca44b22f3"
 
-# Cloudflare Cron Trigger — runs daily at 12:00 PM UTC = 5:30 PM IST
-# Checks all users' water schedules and sends push to those with turns today.
+# Cloudflare Cron Triggers — run every 3 hours covering the full IST day.
+# Each run checks all users' schedules and sends push only for rotations
+# whose reminderTime has just passed (per-rotation dedup prevents duplicates).
+#
+#   UTC 00:00 = IST 05:30  |  UTC 03:00 = IST 08:30
+#   UTC 06:00 = IST 11:30  |  UTC 09:00 = IST 14:30
+#   UTC 12:00 = IST 17:30  |  UTC 15:00 = IST 20:30
+#   UTC 18:00 = IST 23:30  |  UTC 21:00 = IST 02:30 (next day)
 [triggers]
-crons = ["0 12 * * *"]
+crons = ["0 0,3,6,9,12,15,18,21 * * *"]

@@ -66,11 +66,22 @@ export function calculateNextDate(currentDate, cycleDays) {
 
 /**
  * Check if a rotation's nextDate is today.
- * @param {{ nextDate: string }} rotation
+ * Also handles stale nextDate via cycle-based calculation.
+ * @param {{ nextDate: string, cycleDays?: number, active?: boolean }} rotation
  * @returns {boolean}
  */
 export function isReminderDueToday(rotation) {
-  return rotation.nextDate === todayKey();
+  const today = todayKey();
+  if (rotation.nextDate === today) return true;
+  // Fallback: cycle-based calculation for stale nextDate
+  if (rotation.cycleDays && rotation.active !== false) {
+    const anchor = parseDate(rotation.nextDate);
+    const todayDate = parseDate(today);
+    const diffMs = todayDate.getTime() - anchor.getTime();
+    const diffDays = Math.round(diffMs / 86400000);
+    if (diffDays >= 0 && diffDays % rotation.cycleDays === 0) return true;
+  }
+  return false;
 }
 
 /**
@@ -105,69 +116,71 @@ export function formatRelativeDate(dateStr) {
 }
 
 // ── Notification Display ───────────────────────────────────────────────────
+//
+// SINGLE NOTIFICATION PATH: Everything goes through the Service Worker.
+// This prevents the duplicate-notification bug where both `new Notification()`
+// (tag: "rotation.id") and SW `showNotification` (tag: "water-rotation.id-date")
+// fire simultaneously with different tags, causing TWO notifications.
+//
+// The SW uses a UNIFIED tag `water-${rot.id}` so the browser deduplicates
+// across all paths (periodic sync, push, postMessage, one-shot sync).
+
+/** Unified tag for all water rotation notifications */
+function notificationTag(rotationId) {
+  return `water-${rotationId}`;
+}
 
 /**
- * Fire a notification via the Service Worker.
- * SW notifications work even when the tab is in the background — this is
- * the key difference from `new Notification()` which may be blocked.
+ * Fire a notification via the Service Worker (the ONLY notification path).
+ * Marks the in-memory dedup set FIRST to prevent any race conditions.
  *
- * @param {{ id: string, name: string, nextDate: string }} rotation
+ * Falls back to direct `new Notification()` only when SW is completely
+ * unavailable (never when SW is active — that caused duplicates).
+ *
+ * @param {{ id: string, name: string }} rotation
  */
-function fireNotificationViaSW(rotation) {
-  const key = `${rotation.id}:${rotation.nextDate}`;
+function fireNotification(rotation) {
+  const today = todayKey();
+  const key = `${rotation.id}:${today}`;
   if (shownNotifications.has(key)) return;
 
+  // Mark IMMEDIATELY to prevent double-fire from concurrent paths
+  // (safety-net loop + exact timer can race within the same tick)
+  shownNotifications.add(key);
+
   if (navigator.serviceWorker?.controller) {
+    // PRIMARY PATH: Let the SW handle notification display.
+    // The SW has its own IndexedDB-based dedup that survives restarts.
     navigator.serviceWorker.ready
       .then((reg) => {
         if (reg.active) {
-          // Tell SW to check and notify — it has its own dedup logic via IndexedDB
           reg.active.postMessage({ type: "CHECK_WATER_REMINDERS" });
         }
       })
       .catch(() => {});
+  } else {
+    // FALLBACK: SW not available — use direct notification as last resort.
+    // This should be rare (only during first load before SW activates).
+    showDirectNotification(rotation);
   }
-
-  // Also try direct notification as fallback (works in foreground)
-  showWaterNotification(rotation);
 }
 
 /**
- * Show a browser notification for a water rotation.
- * @param {{ id: string, name: string, nextDate: string }} rotation
+ * Direct notification fallback — used ONLY when SW is unavailable.
+ * @param {{ id: string, name: string }} rotation
  */
-function showWaterNotification(rotation) {
+function showDirectNotification(rotation) {
   if (!("Notification" in window) || Notification.permission !== "granted") return;
 
-  const key = `${rotation.id}:${rotation.nextDate}`;
-  if (shownNotifications.has(key)) return;
-
-  const notifOpts = {
-    body: "Innikku thanneer murai! 💧 (Tonight is your water turn)",
-    tag: rotation.id,
-    icon: "/icons/icon-192.png",
-    requireInteraction: true,
-  };
-
-  let delivered = false;
-
   try {
-    new Notification(`🚰 ${rotation.name}`, notifOpts);
-    delivered = true;
+    new Notification(`🚰 ${rotation.name}`, {
+      body: "Innikku thanneer murai! 💧 (Tonight is your water turn)",
+      tag: notificationTag(rotation.id),
+      icon: "/icons/icon-192.png",
+      requireInteraction: true,
+    });
   } catch (_err) {
-    // Notification constructor may throw on some mobile browsers;
-    // fall back to service worker notification if available.
-    if (navigator.serviceWorker?.controller) {
-      navigator.serviceWorker.ready.then((reg) => {
-        reg.showNotification(`🚰 ${rotation.name}`, notifOpts);
-        shownNotifications.add(key);
-      }).catch(() => {});
-      return;
-    }
-  }
-
-  if (delivered) {
-    shownNotifications.add(key);
+    // Notification constructor may throw on mobile browsers — nothing we can do
   }
 }
 
@@ -188,8 +201,27 @@ function showWaterNotification(rotation) {
 // This gives 90%+ reliability for same-day reminders without any server.
 
 /**
+ * Check if a rotation is due today based on cycle calculation.
+ * Works even if nextDate is stale (user hasn't opened app to advance it).
+ * @param {{ nextDate: string, cycleDays: number, active?: boolean }} rot
+ * @param {string} today "YYYY-MM-DD"
+ * @returns {boolean}
+ */
+function isRotationDueByCalc(rot, today) {
+  if (!rot.active || !rot.cycleDays) return false;
+  const anchor = parseDate(rot.nextDate);
+  const todayDate = parseDate(today);
+  const diffMs = todayDate.getTime() - anchor.getTime();
+  const diffDays = Math.round(diffMs / 86400000);
+  if (diffDays < 0) return false;
+  return diffDays % rot.cycleDays === 0;
+}
+
+/**
  * Schedule exact-time notifications for all due water rotations.
  * Call this when the app opens and whenever rotations change.
+ *
+ * KEY FIX: Also checks cycle-based calculation for stale nextDate.
  *
  * @param {Array} rotations — water rotation objects from DB
  * @returns {{ scheduled: number, nextReminderTime: string|null }}
@@ -202,7 +234,8 @@ export function scheduleExactReminders(rotations) {
 
   for (const rot of rotations) {
     if (!rot.active) continue;
-    if (rot.nextDate !== today) continue;
+    // Check if due today — exact match OR cycle-based calculation (handles stale nextDate)
+    if (rot.nextDate !== today && !isRotationDueByCalc(rot, today)) continue;
 
     const reminderTime = rot.reminderTime || "17:30"; // Default 5:30 PM
     const [h, m] = reminderTime.split(":").map(Number);
@@ -224,7 +257,7 @@ export function scheduleExactReminders(rotations) {
 
     if (delay <= 0) {
       // Already past reminder time — fire immediately via SW
-      fireNotificationViaSW(rot);
+      fireNotification(rot);
       continue;
     }
 
@@ -232,7 +265,7 @@ export function scheduleExactReminders(rotations) {
     const timerId = setTimeout(() => {
       _scheduledTimers.delete(timerKey);
       console.log(`[Reminder] 🔔 Timer fired for "${rot.name}" at ${reminderTime}`);
-      fireNotificationViaSW(rot);
+      fireNotification(rot);
     }, delay);
 
     _scheduledTimers.set(timerKey, timerId);
@@ -281,16 +314,18 @@ export function clearScheduledTimers() {
  */
 function checkWaterReminders(rotations) {
   const triggered = [];
+  const today = todayKey();
 
   for (const rot of rotations) {
     if (!rot.active) continue;
     if (!isReminderDueToday(rot)) continue;
     if (!isReminderTime(rot)) continue;
 
-    const key = `${rot.id}:${rot.nextDate}`;
+    // Use today's date for the key (not rot.nextDate which might be stale)
+    const key = `${rot.id}:${today}`;
     if (shownNotifications.has(key)) continue;
 
-    showWaterNotification(rot);
+    fireNotification(rot);
     triggered.push(rot);
   }
 
@@ -301,16 +336,35 @@ function checkWaterReminders(rotations) {
  * Start a background loop that checks reminders every 60 seconds.
  * Also schedules exact-time timers for today's upcoming reminders.
  *
+ * KEY FIX: Detects date rollover (midnight) and auto-resets + reschedules.
+ * This handles the case where the app stays open overnight.
+ *
  * @param {() => Promise<Array>} getRotationsFn — async function returning current rotations
  * @param {(triggered: Array) => void} [onTrigger] — optional callback when reminders fire
  * @returns {() => void} cleanup function to stop the loop
  */
 export function startReminderLoop(getRotationsFn, onTrigger) {
   let running = true;
+  let lastCheckDate = todayKey();
 
   async function tick() {
     if (!running) return;
     try {
+      const currentDate = todayKey();
+
+      // Detect date rollover — if the date changed, reset everything
+      // so timers and shown-notifications are fresh for the new day.
+      if (currentDate !== lastCheckDate) {
+        console.log(`[Reminder] 🌅 New day detected: ${lastCheckDate} → ${currentDate}`);
+        resetShownNotifications();
+        lastCheckDate = currentDate;
+
+        // Also clear the SW's shown-notifications cache
+        if (navigator.serviceWorker?.controller) {
+          navigator.serviceWorker.controller.postMessage({ type: "RESET_SHOWN_NOTIFICATIONS" });
+        }
+      }
+
       const rotations = await getRotationsFn();
 
       // 1) Schedule exact timers for today's reminders (the main feature)

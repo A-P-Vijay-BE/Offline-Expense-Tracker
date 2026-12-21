@@ -776,6 +776,10 @@ button:disabled {
   color: #fff;
 }
 
+.dashboard-greeting__text {
+  flex: 1;
+  min-width: 0;
+}
 .dashboard-greeting__text h2 {
   margin: 0;
   font-size: 1rem;
@@ -13965,5 +13969,133 @@ textarea.chat-input::placeholder {
   .ctp__drum-window { height: 34px; top: calc(12px + (130px - 34px) / 2); }
   .ctp__drum-fade { height: 35px; }
   .ctp__drum-fade--bottom { top: calc(12px + 130px - 35px); }
+}
+
+/* ── Positivity Engine Styles ───────────────────────────────────────────── */
+
+/* Streak Badge */
+.streak-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 20px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  animation: badgePop 0.4s ease-out;
+}
+.streak-badge--none { background: var(--bg-muted, #f0f0f0); color: var(--text-muted); }
+.streak-badge--warm { background: linear-gradient(135deg, #fef3c7, #fde68a); color: #92400e; }
+.streak-badge--hot  { background: linear-gradient(135deg, #fed7aa, #fdba74); color: #9a3412; }
+.streak-badge--fire { background: linear-gradient(135deg, #fecaca, #fca5a5); color: #991b1b; animation: badgePop 0.4s ease-out, streakPulse 2s ease-in-out infinite; }
+[data-theme="dark"] .streak-badge--warm { background: linear-gradient(135deg, #78350f, #92400e); color: #fde68a; }
+[data-theme="dark"] .streak-badge--hot  { background: linear-gradient(135deg, #7c2d12, #9a3412); color: #fdba74; }
+[data-theme="dark"] .streak-badge--fire { background: linear-gradient(135deg, #7f1d1d, #991b1b); color: #fca5a5; }
+
+@keyframes streakPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.05); }
+}
+
+/* Daily Quote */
+.daily-quote {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  margin: 0 0 10px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.06), rgba(168, 85, 247, 0.06));
+  border: 1px solid rgba(99, 102, 241, 0.1);
+  animation: quoteFadeIn 0.6s ease-out;
+}
+[data-theme="dark"] .daily-quote {
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.1), rgba(168, 85, 247, 0.08));
+  border-color: rgba(99, 102, 241, 0.15);
+}
+.daily-quote__icon {
+  font-size: 1.2rem;
+  flex-shrink: 0;
+}
+.daily-quote__text {
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: var(--text-secondary, #555);
+  font-style: italic;
+}
+[data-theme="dark"] .daily-quote__text { color: var(--text-muted, #aaa); }
+
+@keyframes quoteFadeIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Mini Confetti Animation */
+@keyframes miniConfettiPop {
+  0% {
+    transform: translate(0, 0) rotate(0deg) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(var(--dx), var(--dy)) rotate(var(--rot)) scale(0.3);
+    opacity: 0;
+  }
+}
+
+/* Milestone Toast Enhancement */
+.toast--milestone {
+  border-left-color: #f59e0b !important;
+  background: linear-gradient(135deg, #fffbeb, #fef3c7) !important;
+}
+[data-theme="dark"] .toast--milestone {
+  background: linear-gradient(135deg, #451a03, #78350f) !important;
+}
+
+/* Greeting Sub-line Enhancement */
+.dashboard-greeting__sub {
+  font-size: 0.7rem;
+  color: var(--text-muted, #888);
+  margin-top: 1px;
+  opacity: 0;
+  animation: greetSubFade 0.5s ease-out 0.3s forwards;
+}
+@keyframes greetSubFade {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Positive Savings Subtitle Animation */
+.savings-positive {
+  animation: savingsGlow 0.5s ease-out;
+}
+@keyframes savingsGlow {
+  0% { opacity: 0; transform: scale(0.95); }
+  60% { opacity: 1; transform: scale(1.02); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+/* Stat tile positive emphasis */
+.stat-tile--no-spend {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.08), rgba(52, 211, 153, 0.05)) !important;
+  border-color: rgba(16, 185, 129, 0.2) !important;
+}
+[data-theme="dark"] .stat-tile--no-spend {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.12), rgba(52, 211, 153, 0.06)) !important;
+}
+
+/* Emoji Rain Animation */
+@keyframes emojiDrop {
+  0% {
+    transform: translateY(0) rotate(0deg);
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(calc(100vh + 40px)) rotate(360deg);
+    opacity: 0;
+  }
 }
 

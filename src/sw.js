@@ -166,8 +166,8 @@ const CHECK_THROTTLE_MS = 10_000;
  * Uses a persistent "shown" record in IndexedDB Settings store to avoid
  * duplicate notifications across SW restarts.
  *
- * Also re-registers one-shot sync after firing, to create another SW
- * wake-up opportunity soon.
+ * KEY FIX: Also handles stale nextDate using cycle-based calculation,
+ * and ALWAYS re-registers one-shot sync to create a continuous self-waking loop.
  */
 async function checkAndNotify() {
   const now = Date.now();
@@ -186,7 +186,9 @@ async function checkAndNotify() {
     let hasPendingReminders = false;
 
     for (const rot of rotations) {
-      if (rot.nextDate !== today) continue;
+      // Check if due today — either exact match or cycle-based calculation
+      const isDueToday = rot.nextDate === today || isRotationDueBySchedule(rot, today);
+      if (!isDueToday) continue;
 
       if (!isReminderTime(rot)) {
         // Not time yet, but it's due today — worth re-checking later
@@ -197,10 +199,13 @@ async function checkAndNotify() {
       const key = `${rot.id}:${today}`;
       if (shownSet.has(key)) continue;
 
-      // Show notification via service worker registration
+      // Show notification via service worker registration.
+      // UNIFIED TAG: `water-${rot.id}` — same tag across ALL notification paths
+      // (periodic sync, push, postMessage, one-shot sync, direct fallback).
+      // The browser auto-deduplicates notifications with the same tag.
       await self.registration.showNotification(`🚰 ${rot.name}`, {
         body: "Innikku thanneer murai! 💧 (Tonight is your water turn)",
-        tag: `water-${rot.id}-${today}`,
+        tag: `water-${rot.id}`,
         icon: "/icons/icon-192.png",
         badge: "/icons/icon-192.png",
         requireInteraction: true,
@@ -218,12 +223,22 @@ async function checkAndNotify() {
       await putSetting("sw-shown-notifications", todayEntries);
     }
 
-    // If there are pending reminders (due today but not time yet),
-    // re-register one-shot sync so the browser wakes us again.
-    if (hasPendingReminders && "sync" in self.registration) {
+    // ALWAYS re-register one-shot sync to create a continuous self-waking loop.
+    // This is the key to keeping the SW alive — each sync event triggers a
+    // re-registration, so the SW keeps getting woken up by the browser.
+    if ("sync" in self.registration) {
       try {
         await self.registration.sync.register("water-reminder-check");
       } catch (_) { /* sync may not be supported */ }
+    }
+
+    // Also try to keep periodic sync alive
+    if (hasPendingReminders && "periodicSync" in self.registration) {
+      try {
+        await self.registration.periodicSync.register("water-reminder-frequent", {
+          minInterval: 30 * 60 * 1000,
+        });
+      } catch (_) { /* periodic sync may not be granted */ }
     }
   } catch (err) {
     // Silently fail — DB may not be initialized yet or no rotations exist
@@ -326,9 +341,10 @@ self.addEventListener("push", (event) => {
           const shownRaw = (await getSetting("sw-shown-notifications")) || [];
           if (shownRaw.includes(key)) continue;
 
+          // UNIFIED TAG: `water-${rot.id}` — same across all paths for dedup
           await self.registration.showNotification(`🚰 ${rot.name}`, {
             body: "Innikku thanneer murai! 💧 (Tonight is your water turn)",
-            tag: `water-push-${rot.id}-${today}`,
+            tag: `water-${rot.id}`,
             icon: "/icons/icon-192.png",
             badge: "/icons/icon-192.png",
             requireInteraction: true,

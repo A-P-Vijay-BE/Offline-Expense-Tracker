@@ -276,6 +276,60 @@ export async function retryPendingSync(rotations = []) {
 }
 
 /**
+ * Ensure the Worker has the CURRENT push subscription endpoint + rotations.
+ * Chrome may silently change the push endpoint at any time; if the Worker
+ * has a stale endpoint, pushes return 404/410 and the user silently loses
+ * notifications. Call this on EVERY app open (visibility change to foreground).
+ *
+ * This is lightweight: it always POSTs to /subscribe which is an upsert.
+ * Includes a concurrency guard to prevent duplicate network requests when
+ * called from both startup timeout and visibility change handler.
+ *
+ * Also handles pending retries (replaces separate retryPendingSync calls).
+ *
+ * @param {Array} rotations — current active water rotations
+ */
+let _syncInProgress = false;
+
+export async function ensureSubscriptionSynced(rotations = []) {
+  if (!isPushSupported()) return;
+  if (_syncInProgress) return; // Concurrency guard
+
+  _syncInProgress = true;
+  try {
+    const enabled = await getSetting(PUSH_ENABLED_SETTING);
+    if (!enabled) return;
+
+    const reg = await navigator.serviceWorker.ready;
+    const subscription = await reg.pushManager.getSubscription();
+
+    if (!subscription) {
+      // Subscription was lost — re-subscribe from scratch
+      console.log("[Push] 🔄 Subscription lost, re-subscribing...");
+      await subscribeToPush(rotations);
+      return;
+    }
+
+    // Check if the endpoint has changed since last sync
+    const savedSub = await getSetting(PUSH_SUB_SETTING);
+    const endpointChanged = !savedSub || savedSub.endpoint !== subscription.endpoint;
+
+    if (endpointChanged) {
+      // Endpoint changed! Must re-register with Worker
+      console.log("[Push] 🔄 Endpoint changed — re-syncing subscription to Worker");
+      await subscribeToPush(rotations);
+    } else {
+      // Endpoint same — just sync rotations (lightweight)
+      await syncScheduleToWorker(rotations);
+    }
+  } catch (err) {
+    console.warn("[Push] Subscription sync check failed:", err.message);
+  } finally {
+    _syncInProgress = false;
+  }
+}
+
+/**
  * Get the current push notification status.
  * @returns {Promise<{ supported: boolean, subscribed: boolean, enabled: boolean, pendingSync: boolean }>}
  */

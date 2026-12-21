@@ -62,9 +62,21 @@ import {
   subscribeToPush,
   unsubscribeFromPush,
   syncScheduleToWorker,
-  retryPendingSync,
+  ensureSubscriptionSynced,
   getPushStatus,
 } from "./push-manager.js";
+import {
+  getPositiveGreeting,
+  getPostEntryMessage,
+  getDailyQuote,
+  calculateStreak,
+  getStreakDisplay,
+  checkMilestones,
+  getPositiveSavingsMessage,
+  getTodayMessage,
+  miniConfetti,
+  emojiRain,
+} from "./positivity-engine.js";
 import {
   calculateAccountBalance,
   calculateAllAccountBalances,
@@ -224,15 +236,83 @@ document.addEventListener("visibilitychange", () => {
       if (reg.active) reg.active.postMessage({ type: "CHECK_WATER_REMINDERS" });
     }).catch(() => {});
 
-    // Retry any pending push sync (may have failed when offline)
+    // CRITICAL: Re-sync subscription endpoint + rotations to Worker on EVERY
+    // foreground event. Chrome may silently change the push endpoint, so we
+    // must keep the Worker's record up-to-date.
+    // ensureSubscriptionSynced handles: endpoint changes, lost subscriptions,
+    // and pending retries — no separate retryPendingSync call needed.
     getActiveWaterRotations()
-      .then((rots) => retryPendingSync(rots))
+      .then((rots) => ensureSubscriptionSynced(rots))
       .catch(() => {});
+
+    // Check for missed reminders and show catch-up notification
+    checkMissedReminders();
   }
 });
 
 // Register after a short delay to let the app initialize
 setTimeout(registerBackgroundReminders, 5000);
+
+// ── Missed Reminder Catch-Up ───────────────────────────────────────────────
+// When the user opens the app after a notification was missed (browser was
+// closed, push failed, etc.), detect it and show an in-app catch-up toast.
+// This guarantees the user ALWAYS sees the reminder eventually.
+
+async function checkMissedReminders() {
+  try {
+    const rotations = await getActiveWaterRotations();
+    if (!rotations.length) return;
+
+    const now = new Date();
+    const todayStr = localDateKey();
+
+    // Per-rotation tracking: only mark individual rotations as caught up,
+    // so a user with reminders at 14:00 and 17:30 gets both catch-ups
+    // when opening the app at different times.
+    const shownRaw = await getSetting(`missed-reminder-shown:${todayStr}`);
+    const shownRotIds = new Set(shownRaw || []);
+
+    let newlyCaught = false;
+    let swPinged = false;
+
+    for (const rot of rotations) {
+      if (!rot.active) continue;
+      // Use cycle-based check to handle stale nextDate
+      if (!isReminderDueToday(rot)) continue;
+      // Skip if we already showed catch-up for this specific rotation
+      if (shownRotIds.has(rot.id)) continue;
+
+      const reminderTime = rot.reminderTime || "17:30";
+      const [h, m] = reminderTime.split(":").map(Number);
+      if (Number.isNaN(h) || Number.isNaN(m)) continue;
+
+      // Check if we're past the reminder time
+      if (now.getHours() > h || (now.getHours() === h && now.getMinutes() >= m)) {
+        showToast(`🚰 ${rot.name} — Innikku thanneer murai! 💧`, "info");
+        shownRotIds.add(rot.id);
+        newlyCaught = true;
+
+        // Ping SW once (not per-rotation) to trigger its own dedup check
+        if (!swPinged) {
+          navigator.serviceWorker?.ready?.then((reg) => {
+            if (reg.active) reg.active.postMessage({ type: "CHECK_WATER_REMINDERS" });
+          }).catch(() => {});
+          swPinged = true;
+        }
+      }
+    }
+
+    // Persist per-rotation tracking (only if something new was caught)
+    if (newlyCaught) {
+      await putSetting(`missed-reminder-shown:${todayStr}`, [...shownRotIds]);
+    }
+  } catch (err) {
+    console.warn("[Reminder] Missed reminder check failed:", err);
+  }
+}
+
+// Run missed-reminder check on startup too (not just foreground events)
+setTimeout(checkMissedReminders, 4000);
 
 // ── Push Subscription Status Cache ──────────────────────────────────────────
 // Cached synchronously for use in render functions (async check runs in background)
@@ -250,6 +330,15 @@ function refreshPushStatusCache() {
 
 // Check on startup after a short delay
 setTimeout(refreshPushStatusCache, 3000);
+
+// CRITICAL: On every app open, re-sync subscription to Worker.
+// Chrome may change the push endpoint at any time (session restore, browser
+// update, etc.). If the Worker has a stale endpoint, pushes silently fail.
+setTimeout(() => {
+  getActiveWaterRotations()
+    .then((rots) => ensureSubscriptionSynced(rots))
+    .catch(() => {});
+}, 6000);
 
 // ── Constants ───────────────────────────────────────────────────────────────
 const CATEGORIES = [
@@ -718,9 +807,13 @@ function applyUserName() {
   const dashboardHello = document.querySelector("#dashboardHello");
   const dashboardAvatar = document.querySelector("#dashboardAvatar");
   const dashboardDate = document.querySelector("#dashboardDate");
+  const dashboardGreetingSub = document.querySelector("#dashboardGreetingSub");
   const nameInput = document.querySelector("#displayNameInput");
 
-  const greeting = getTimeGreeting();
+  // Use Tanglish-aware positivity greeting
+  const positiveGreet = getPositiveGreeting(userName);
+  const greeting = getTimeGreeting(); // fallback for topbar
+
   const greetingEl = document.querySelector("#dashboardGreeting");
   if (greetingEl) {
     greetingEl.classList.remove(
@@ -741,13 +834,18 @@ function applyUserName() {
   if (userName) {
     if (topbarGreeting) topbarGreeting.textContent = greeting;
     if (topbarUsername) topbarUsername.textContent = userName;
-    if (dashboardHello) dashboardHello.textContent = `${greeting}, ${userName}!`;
+    if (dashboardHello) dashboardHello.textContent = positiveGreet.fullGreeting;
     if (dashboardAvatar) dashboardAvatar.textContent = userName.charAt(0).toUpperCase();
   } else {
     if (topbarGreeting) topbarGreeting.textContent = "My Expenses";
     if (topbarUsername) topbarUsername.textContent = "";
-    if (dashboardHello) dashboardHello.textContent = `${greeting}!`;
+    if (dashboardHello) dashboardHello.textContent = `${positiveGreet.text}! ${positiveGreet.emoji}`;
     if (dashboardAvatar) dashboardAvatar.textContent = "U";
+  }
+
+  // Show Tanglish sub-greeting
+  if (dashboardGreetingSub) {
+    dashboardGreetingSub.textContent = positiveGreet.sub;
   }
 
   if (dashboardDate) {
@@ -762,9 +860,36 @@ function applyUserName() {
     dashboardDate.textContent = dateStr + contextHint;
   }
 
+  // Streak badge
+  renderStreakBadge();
+
+  // Daily quote
+  renderDailyQuote();
+
   if (nameInput && !nameInput.dataset.touched) {
     nameInput.value = userName;
   }
+}
+
+function renderStreakBadge() {
+  const badge = document.getElementById("streakBadge");
+  const emojiEl = document.getElementById("streakEmoji");
+  const textEl = document.getElementById("streakText");
+  if (!badge) return;
+
+  const { streak, isActiveToday } = calculateStreak(cachedExpenses || []);
+  const display = getStreakDisplay(streak, isActiveToday);
+
+  badge.className = `streak-badge streak-badge--${display.level}`;
+  if (emojiEl) emojiEl.textContent = display.emoji;
+  if (textEl) textEl.textContent = display.text;
+}
+
+function renderDailyQuote() {
+  const quoteEl = document.getElementById("dailyQuoteText");
+  if (!quoteEl) return;
+  const { quote } = getDailyQuote();
+  quoteEl.textContent = quote;
 }
 
 function getTimeGreeting() {
@@ -1230,6 +1355,85 @@ async function refreshUI() {
   populateAccountDropdowns();
   applyUserName();
   renderSpecialDayBanner();
+
+  // ── Milestone Checking (Positivity Engine) ──────────────────────────────
+  checkAndCelebrateMilestones();
+}
+
+let _milestoneCheckInProgress = false;
+async function checkAndCelebrateMilestones() {
+  if (_milestoneCheckInProgress) return;
+  _milestoneCheckInProgress = true;
+  try {
+    const expenses = cachedExpenses.filter((e) => !e.deleted);
+    const { streak, isActiveToday } = calculateStreak(expenses);
+    const today = localDateKey();
+    const month = currentMonthKey();
+
+    const monthExpensesMs = expenses.filter((e) => normalizeType(e.type) === "debit" && String(e.dateKey).startsWith(month));
+    const monthIncomeMs = expenses.filter((e) => normalizeType(e.type) === "credit" && String(e.dateKey).startsWith(month));
+    const heroSpentMs = monthExpensesMs.reduce((s, e) => s + Number(e.amount), 0);
+    const heroIncomeMs = monthIncomeMs.reduce((s, e) => s + Number(e.amount), 0);
+    const savingsRate = heroIncomeMs > 0 ? Math.round(((heroIncomeMs - heroSpentMs) / heroIncomeMs) * 100) : 0;
+    const totalBudgetMs = (cachedBudgets || []).reduce((s, b) => s + Number(b.amount || 0), 0);
+    const underBudgetMonth = totalBudgetMs > 0 && heroSpentMs <= totalBudgetMs && new Date().getDate() >= 28;
+
+    // No-spend streak (start from yesterday — today isn't over yet)
+    let noSpendStreak = 0;
+    const d = new Date();
+    d.setDate(d.getDate() - 1);
+    while (noSpendStreak < 30) {
+      const dk = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      const hasSpend = expenses.some((e) => normalizeType(e.type) === "debit" && e.dateKey === dk);
+      if (hasSpend) break;
+      noSpendStreak++;
+      d.setDate(d.getDate() - 1);
+    }
+
+    // Max entries in a single day
+    const entriesByDay = {};
+    expenses.forEach((e) => { entriesByDay[e.dateKey] = (entriesByDay[e.dateKey] || 0) + 1; });
+    const maxEntriesInDay = Math.max(0, ...Object.values(entriesByDay));
+
+    const stats = {
+      totalEntries: expenses.length,
+      streak,
+      savingsRate,
+      underBudgetMonth,
+      noSpendStreak,
+      maxEntriesInDay,
+    };
+
+    // Load already earned milestones
+    const earnedRaw = (await getSetting("earnedMilestones")) || [];
+    const earned = new Set(earnedRaw);
+
+    const newMilestones = checkMilestones(stats, earned);
+
+    if (newMilestones.length > 0) {
+      // Celebrate each new milestone
+      const bigMilestones = new Set(["month_streak", "quarter_streak", "five_hundred", "thousand", "savings_50", "no_spend_7"]);
+      for (const m of newMilestones) {
+        earned.add(m.id);
+        // Show milestone toast with confetti + special milestone styling
+        showToast(`${m.emoji} Achievement: ${m.title} — ${m.description}`, "success");
+        el.toast.classList.add("toast--milestone");
+        // Big milestones get emoji rain + extra confetti
+        if (bigMilestones.has(m.id)) {
+          emojiRain(m.emoji, 15);
+          miniConfetti(document.querySelector("#dashboardGreeting"), 40);
+        } else {
+          miniConfetti(document.querySelector("#dashboardGreeting"), 25);
+        }
+      }
+      // Persist earned milestones
+      await putSetting("earnedMilestones", [...earned]);
+    }
+  } catch (err) {
+    console.warn("[Positivity] milestone check error:", err);
+  } finally {
+    _milestoneCheckInProgress = false;
+  }
 }
 
 // ── Summary Cards ───────────────────────────────────────────────────────────
@@ -1305,10 +1509,28 @@ function renderSummary() {
   }
   const savSub = document.getElementById("savingsSub");
   if (savSub) {
-    if (heroIncome <= 0) { savSub.textContent = "No income yet"; savSub.style.color = ""; }
-    else if (savings < 0) { savSub.textContent = `Over by ${formatMoney(Math.abs(savingsSurplus))}`; savSub.style.color = "var(--color-danger)"; }
-    else if (savings >= 30) { savSub.textContent = "Great discipline!"; savSub.style.color = "var(--color-success)"; }
-    else { savSub.textContent = `${formatMoney(savingsSurplus)} saved`; savSub.style.color = ""; }
+    const posMsg = getPositiveSavingsMessage(savings, savingsSurplus, heroIncome);
+    savSub.textContent = `${posMsg.emoji} ${posMsg.text}`;
+    savSub.style.color = posMsg.color || "";
+    savSub.classList.add("savings-positive");
+    // Remove animation class after it completes so it can replay on next update
+    setTimeout(() => savSub.classList.remove("savings-positive"), 600);
+  }
+
+  // Positive "today" message in today's stat tile
+  const todayTile = el.todayTotal?.closest?.(".stat-tile");
+  if (todayTile) {
+    const todayMsg = getTodayMessage(todayExpense, avgDaily);
+    let todaySub = todayTile.querySelector(".stat-tile__positive");
+    if (!todaySub) {
+      todaySub = document.createElement("span");
+      todaySub.className = "stat-tile__positive dashboard-greeting__sub";
+      todaySub.style.fontSize = "0.65rem";
+      todayTile.appendChild(todaySub);
+    }
+    todaySub.textContent = `${todayMsg.emoji} ${todayMsg.text}`;
+    if (todayExpense === 0) todayTile.classList.add("stat-tile--no-spend");
+    else todayTile.classList.remove("stat-tile--no-spend");
   }
 
   // Balance Hero Card
@@ -5304,7 +5526,25 @@ async function handleTransactionSubmit(event) {
     await refreshUI();
     haptic("success");
     showSuccessAnimation(document.querySelector(".tx-form-card"));
-    showToast("Saved on this device.");
+
+    // Smart positive post-entry message (form submit)
+    const todayEntriesForm = cachedExpenses.filter((e) => !e.deleted && e.dateKey === localDateKey());
+    const monthKeyForm = currentMonthKey();
+    const monthSpentForm = cachedExpenses
+      .filter((e) => !e.deleted && normalizeType(e.type) === "debit" && String(e.dateKey).startsWith(monthKeyForm))
+      .reduce((s, e) => s + Number(e.amount), 0);
+    const totalBudgetForm = (cachedBudgets || []).reduce((s, b) => s + Number(b.amount || 0), 0);
+    const { streak: streakForm } = calculateStreak(cachedExpenses || []);
+    const postMsgForm = getPostEntryMessage({
+      type: txType,
+      amount,
+      category,
+      todayCount: todayEntriesForm.length,
+      monthSpent: monthSpentForm,
+      monthBudget: totalBudgetForm,
+      streak: streakForm,
+    });
+    showToast(postMsgForm.message, postMsgForm.type);
     syncPendingRecords();
   } catch (err) {
     reportError(err, "handleTransactionSubmit");
@@ -5373,8 +5613,26 @@ async function handleQuickAdd() {
   await refreshUI();
   haptic("success");
   showSuccessAnimation(document.querySelector(".add-panel"));
+
+  // Smart positive post-entry message
+  const todayEntries = cachedExpenses.filter((e) => !e.deleted && e.dateKey === localDateKey());
+  const monthKey = currentMonthKey();
+  const monthSpent = cachedExpenses
+    .filter((e) => !e.deleted && normalizeType(e.type) === "debit" && String(e.dateKey).startsWith(monthKey))
+    .reduce((s, e) => s + Number(e.amount), 0);
+  const totalBudget = (cachedBudgets || []).reduce((s, b) => s + Number(b.amount || 0), 0);
+  const { streak } = calculateStreak(cachedExpenses || []);
   const privacyNote = parsed.isPrivate ? " 🔒" : "";
-  showToast(`${txType === "credit" ? "Credit" : "Debit"} of ${formatMoney(parsed.amount)} saved.${privacyNote}`, "success");
+  const postMsg = getPostEntryMessage({
+    type: txType,
+    amount: parsed.amount,
+    category: parsed.category,
+    todayCount: todayEntries.length,
+    monthSpent,
+    monthBudget: totalBudget,
+    streak,
+  });
+  showToast(`${postMsg.message}${privacyNote}`, postMsg.type);
   syncPendingRecords();
 }
 
