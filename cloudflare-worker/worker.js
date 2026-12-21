@@ -5,12 +5,13 @@
 //   POST /subscribe    — Register push subscription + rotation schedules
 //   POST /unsubscribe  — Remove a user's subscription
 //   POST /sync         — Update a user's rotation schedules
-//   POST /test-push    — Send immediate test push to a user (for testing)
+//   POST /test-push    — Send immediate test push (with optional message)
+//   POST /send-message — Send custom message notification to a user
 //   GET  /remind       — Cron endpoint: check schedules & send pushes
 //   GET  /health       — Health check
 //
 // Security:
-//   - /subscribe, /unsubscribe, /sync — require Bearer API_KEY
+//   - /subscribe, /unsubscribe, /sync, /test-push, /send-message — require Bearer API_KEY
 //   - /remind — requires Bearer CRON_SECRET
 //   - CORS restricted to allowed origins
 //
@@ -81,13 +82,16 @@ async function createVapidJwt(audience, privateKeyJWK, subject, expSeconds = 432
 }
 
 /**
- * Send a Web Push notification (empty payload — just wakes the SW).
+ * Send a Web Push notification — with optional encrypted payload.
+ * If payload is provided, encrypts it using RFC 8291 (aes128gcm).
+ * If no payload, sends empty push (just wakes the SW).
  *
  * @param {{ endpoint: string, keys: { p256dh: string, auth: string } }} subscription
  * @param {object} env — Worker env with VAPID_PRIVATE_JWK and VAPID_PUBLIC_KEY
+ * @param {string} [payload] — JSON string to send as push payload (optional)
  * @returns {Promise<{ success: boolean, status?: number, error?: string }>}
  */
-async function sendWebPush(subscription, env) {
+async function sendWebPush(subscription, env, payload) {
   const endpoint = subscription.endpoint;
   const audience = new URL(endpoint).origin;
 
@@ -109,29 +113,204 @@ async function sendWebPush(subscription, env) {
     "mailto:push@expense-tracker.app"
   );
 
-  // Send empty push (no payload = no encryption needed)
+  let body = null;
+  const headers = {
+    Authorization: `vapid t=${jwt}, k=${env.VAPID_PUBLIC_KEY}`,
+    TTL: "86400",
+    Urgency: "normal",
+  };
+
+  if (payload) {
+    // Encrypt the payload using Web Push encryption (RFC 8291 aes128gcm)
+    try {
+      body = await encryptPayload(subscription, payload);
+      headers["Content-Type"] = "application/octet-stream";
+      headers["Content-Encoding"] = "aes128gcm";
+      headers["Content-Length"] = String(body.byteLength);
+    } catch (encErr) {
+      console.error("[Push] Encryption failed:", encErr.message);
+      // Fall back to empty push
+      body = null;
+    }
+  }
+
+  if (!body) {
+    headers["Content-Length"] = "0";
+  }
+
   const response = await fetch(endpoint, {
     method: "POST",
-    headers: {
-      Authorization: `vapid t=${jwt}, k=${env.VAPID_PUBLIC_KEY}`,
-      TTL: "86400", // 24 hours — push service retries for a day
-      "Content-Length": "0",
-      Urgency: "normal",
-    },
+    headers,
+    body,
   });
 
   if (response.status === 201) {
     return { success: true, status: 201 };
   }
 
-  // Handle specific error codes
   if (response.status === 404 || response.status === 410) {
-    // Subscription expired or unsubscribed — should be cleaned up
     return { success: false, status: response.status, error: "subscription_expired" };
   }
 
   const errText = await response.text().catch(() => "");
   return { success: false, status: response.status, error: errText || `HTTP ${response.status}` };
+}
+
+// ── Web Push Encryption (RFC 8291 — aes128gcm) ───────────────────────────
+// Implements the full encryption pipeline so we can send actual message
+// content with push notifications.
+
+/** Decode base64url string to Uint8Array */
+function base64urlToBytes(str) {
+  const base64 = str.replace(/-/g, "+").replace(/_/g, "/");
+  const pad = (4 - (base64.length % 4)) % 4;
+  const padded = base64 + "=".repeat(pad);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+/** HKDF-SHA256: extract + expand to get derived key material */
+async function hkdf(salt, ikm, info, length) {
+  // Extract: PRK = HMAC-SHA256(salt, IKM)
+  const prkKey = await crypto.subtle.importKey("raw", salt, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const prk = await crypto.subtle.sign("HMAC", prkKey, ikm);
+
+  // Expand: OKM = HMAC-SHA256(PRK, info || 0x01)
+  const infoBytes = new Uint8Array(info.byteLength + 1);
+  infoBytes.set(new Uint8Array(info), 0);
+  infoBytes[info.byteLength] = 1;
+
+  const expandKey = await crypto.subtle.importKey("raw", prk, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const okm = await crypto.subtle.sign("HMAC", expandKey, infoBytes);
+
+  return new Uint8Array(okm).slice(0, length);
+}
+
+/** Build the info parameter for HKDF as per RFC 8291 */
+function buildInfo(type, clientPublicKey, serverPublicKey) {
+  const encoder = new TextEncoder();
+  const typeBytes = encoder.encode(`Content-Encoding: ${type}\0`);
+  // "P-256" header + null + 2-byte key length prefix + key
+  const header = encoder.encode("P-256\0");
+
+  const info = new Uint8Array(
+    typeBytes.byteLength +
+    header.byteLength +
+    2 + clientPublicKey.byteLength +
+    2 + serverPublicKey.byteLength
+  );
+
+  let offset = 0;
+  info.set(typeBytes, offset); offset += typeBytes.byteLength;
+  info.set(header, offset); offset += header.byteLength;
+
+  // Client (subscriber) public key
+  info[offset++] = 0;
+  info[offset++] = clientPublicKey.byteLength;
+  info.set(new Uint8Array(clientPublicKey), offset);
+  offset += clientPublicKey.byteLength;
+
+  // Server (our ephemeral) public key
+  info[offset++] = 0;
+  info[offset++] = serverPublicKey.byteLength;
+  info.set(new Uint8Array(serverPublicKey), offset);
+
+  return info;
+}
+
+/**
+ * Encrypt push payload using aes128gcm (RFC 8291).
+ *
+ * @param {{ keys: { p256dh: string, auth: string } }} subscription
+ * @param {string} payloadStr — the message to encrypt
+ * @returns {Promise<ArrayBuffer>} — encrypted body ready to POST
+ */
+async function encryptPayload(subscription, payloadStr) {
+  const clientPublicKeyBytes = base64urlToBytes(subscription.keys.p256dh);
+  const authSecretBytes = base64urlToBytes(subscription.keys.auth);
+  const payloadBytes = new TextEncoder().encode(payloadStr);
+
+  // 1. Import the subscriber's public key
+  const clientPublicKey = await crypto.subtle.importKey(
+    "raw",
+    clientPublicKeyBytes,
+    { name: "ECDH", namedCurve: "P-256" },
+    true,
+    []
+  );
+
+  // 2. Generate an ephemeral ECDH key pair (server-side)
+  const serverKeyPair = await crypto.subtle.generateKey(
+    { name: "ECDH", namedCurve: "P-256" },
+    true,
+    ["deriveBits"]
+  );
+
+  // 3. ECDH shared secret
+  const sharedSecret = await crypto.subtle.deriveBits(
+    { name: "ECDH", public: clientPublicKey },
+    serverKeyPair.privateKey,
+    256
+  );
+
+  // 4. Export server public key (uncompressed, 65 bytes)
+  const serverPublicKeyBytes = await crypto.subtle.exportKey("raw", serverKeyPair.publicKey);
+
+  // 5. Generate 16-byte random salt
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+
+  // 6. Derive IKM using auth secret
+  const authInfo = new TextEncoder().encode("WebPush: info\0");
+  const authInfoFull = new Uint8Array(
+    authInfo.byteLength + clientPublicKeyBytes.byteLength + serverPublicKeyBytes.byteLength
+  );
+  authInfoFull.set(authInfo, 0);
+  authInfoFull.set(clientPublicKeyBytes, authInfo.byteLength);
+  authInfoFull.set(new Uint8Array(serverPublicKeyBytes), authInfo.byteLength + clientPublicKeyBytes.byteLength);
+
+  const ikm = await hkdf(authSecretBytes, new Uint8Array(sharedSecret), authInfoFull, 32);
+
+  // 7. Derive Content Encryption Key (CEK) and nonce
+  const cekInfo = buildInfo("aes128gcm", clientPublicKeyBytes, serverPublicKeyBytes);
+  const nonceInfo = buildInfo("nonce", clientPublicKeyBytes, serverPublicKeyBytes);
+
+  const cek = await hkdf(salt, ikm, cekInfo, 16);
+  const nonce = await hkdf(salt, ikm, nonceInfo, 12);
+
+  // 8. Pad the plaintext: add a delimiter byte (0x02) + padding
+  const paddedPayload = new Uint8Array(payloadBytes.byteLength + 1);
+  paddedPayload.set(payloadBytes, 0);
+  paddedPayload[payloadBytes.byteLength] = 2; // delimiter
+
+  // 9. AES-128-GCM encrypt
+  const aesKey = await crypto.subtle.importKey("raw", cek, { name: "AES-GCM" }, false, ["encrypt"]);
+  const encrypted = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv: nonce },
+    aesKey,
+    paddedPayload
+  );
+
+  // 10. Build the aes128gcm header:
+  //     salt (16) + rs (4, big-endian uint32) + idlen (1) + keyid (65 = server pubkey)
+  const recordSize = paddedPayload.byteLength + 16; // payload + GCM tag (16 bytes)
+  const header = new Uint8Array(16 + 4 + 1 + serverPublicKeyBytes.byteLength);
+  header.set(salt, 0);
+  // Record size (big-endian uint32)
+  const rs = new DataView(new ArrayBuffer(4));
+  rs.setUint32(0, recordSize, false);
+  header.set(new Uint8Array(rs.buffer), 16);
+  // Key ID length + key ID (server public key)
+  header[20] = serverPublicKeyBytes.byteLength;
+  header.set(new Uint8Array(serverPublicKeyBytes), 21);
+
+  // 11. Combine: header + encrypted data
+  const result = new Uint8Array(header.byteLength + encrypted.byteLength);
+  result.set(header, 0);
+  result.set(new Uint8Array(encrypted), header.byteLength);
+
+  return result.buffer;
 }
 
 // ── Date Helpers ───────────────────────────────────────────────────────────
@@ -443,12 +622,14 @@ async function handleRemind(request, env) {
 
 /**
  * POST /test-push — Send an immediate test push to a specific user.
- * Useful for verifying the push pipeline end-to-end.
+ * Optionally include a custom message.
  * Requires API_KEY auth.
+ *
+ * Body: { userId, message?, title? }
  */
 async function handleTestPush(request, env) {
   const body = await request.json();
-  const { userId } = body;
+  const { userId, message, title } = body;
 
   if (!userId) {
     return jsonResponse({ error: "Missing userId" }, 400, request, env);
@@ -463,12 +644,68 @@ async function handleTestPush(request, env) {
     return jsonResponse({ error: "Subscription is expired — re-open the app to re-subscribe" }, 410, request, env);
   }
 
-  console.log(`[TestPush] Sending test push to ${userId}`);
-  const pushResult = await sendWebPush(userData.subscription, env);
+  // Build payload with custom message
+  const payload = message
+    ? JSON.stringify({
+        type: "custom",
+        title: title || "💬 My Expenses",
+        body: message,
+        timestamp: new Date().toISOString(),
+      })
+    : null;
+
+  console.log(`[TestPush] Sending to ${userId}${payload ? " with message" : " (empty)"}`);
+  const pushResult = await sendWebPush(userData.subscription, env, payload);
 
   if (pushResult.success) {
-    return jsonResponse({ success: true, message: "Test push sent! Check your phone 📱" }, 200, request, env);
+    return jsonResponse({ success: true, message: "Push sent! Check your phone 📱" }, 200, request, env);
   } else {
+    return jsonResponse({ success: false, error: pushResult.error }, 500, request, env);
+  }
+}
+
+/**
+ * POST /send-message — Send a custom message push to a user.
+ * This is the main message-sending endpoint.
+ * Requires API_KEY auth.
+ *
+ * Body: { userId, title, body, icon?, tag?, actions? }
+ */
+async function handleSendMessage(request, env) {
+  const reqBody = await request.json();
+  const { userId, title, body: msgBody, icon, tag, actions, urgency } = reqBody;
+
+  if (!userId || !msgBody) {
+    return jsonResponse({ error: "Missing userId or body" }, 400, request, env);
+  }
+
+  const userData = await env.PUSH_SUBS.get(`user:${userId}`, { type: "json" });
+  if (!userData?.subscription) {
+    return jsonResponse({ error: "User not subscribed" }, 404, request, env);
+  }
+
+  if (userData.subscriptionExpired) {
+    return jsonResponse({ error: "Subscription expired" }, 410, request, env);
+  }
+
+  const payload = JSON.stringify({
+    type: "message",
+    title: title || "📱 My Expenses",
+    body: msgBody,
+    icon: icon || null,
+    tag: tag || `msg-${Date.now()}`,
+    actions: actions || null,
+    urgency: urgency || "normal",
+    timestamp: new Date().toISOString(),
+  });
+
+  const pushResult = await sendWebPush(userData.subscription, env, payload);
+
+  if (pushResult.success) {
+    console.log(`[SendMessage] ✅ Sent to ${userId}: "${msgBody.slice(0, 50)}"`);
+    return jsonResponse({ success: true }, 200, request, env);
+  } else {
+    console.error(`[SendMessage] ❌ Failed for ${userId}: ${pushResult.error}`);
     return jsonResponse({ success: false, error: pushResult.error }, 500, request, env);
   }
 }
@@ -531,7 +768,7 @@ export default {
       }
 
       // App endpoints (require API key)
-      if (["/subscribe", "/unsubscribe", "/sync", "/test-push"].includes(pathname)) {
+      if (["/subscribe", "/unsubscribe", "/sync", "/test-push", "/send-message"].includes(pathname)) {
         if (request.method !== "POST") {
           return jsonResponse({ error: "Method not allowed" }, 405, request, env);
         }
@@ -547,6 +784,8 @@ export default {
             return handleSync(request, env);
           case "/test-push":
             return handleTestPush(request, env);
+          case "/send-message":
+            return handleSendMessage(request, env);
         }
       }
 

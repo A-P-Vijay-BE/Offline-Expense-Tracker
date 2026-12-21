@@ -324,6 +324,37 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     (async () => {
       try {
+        // ── Check for custom message payload ──────────────────────────
+        let pushData = null;
+        if (event.data) {
+          try {
+            pushData = event.data.json();
+          } catch {
+            // Not JSON — could be plain text
+            const text = event.data.text();
+            if (text) pushData = { type: "custom", title: "📱 My Expenses", body: text };
+          }
+        }
+
+        // If we have a custom message, show it and return
+        if (pushData && (pushData.type === "custom" || pushData.type === "message")) {
+          await self.registration.showNotification(pushData.title || "📱 My Expenses", {
+            body: pushData.body || "You have a new message",
+            tag: pushData.tag || `msg-${Date.now()}`,
+            icon: pushData.icon || "/icons/icon-192.png",
+            badge: "/icons/icon-192.png",
+            requireInteraction: false,
+            vibrate: [200, 100, 200],
+            data: { type: pushData.type, url: "/", timestamp: pushData.timestamp },
+            actions: pushData.actions || [
+              { action: "open", title: "Open App" },
+            ],
+          });
+          console.log(`[SW] 💬 Custom message shown: "${(pushData.body || "").slice(0, 50)}"`);
+          return; // Done — don't fall through to water rotation checks
+        }
+
+        // ── Default: Water rotation reminder check ────────────────────
         const rotations = await getActiveRotations();
         const today = todayKey();
         let notified = false;
@@ -369,12 +400,8 @@ self.addEventListener("push", (event) => {
         // If push arrived but no rotation is due, show a minimal notification
         // (Chrome requires a visible notification for every push)
         if (!notified) {
-          // Check if we need to show something (Chrome's budget system)
-          // For high-engagement apps, we can skip — but to be safe:
           const shownRaw = (await getSetting("sw-shown-notifications")) || [];
           if (!shownRaw.includes(`push-noop:${today}`)) {
-            // Don't show anything — rely on Chrome's engagement budget
-            // For a daily-use expense tracker, budget is generous
             console.log("[SW] Push received but no rotation due today — silent");
           }
         }
