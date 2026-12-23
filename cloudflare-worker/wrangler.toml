@@ -17,10 +17,36 @@ name = "water-reminder-push"
 main = "worker.js"
 compatibility_date = "2024-12-01"
 
+# All endpoints require auth (API_KEY or CRON_SECRET) — safe to keep workers.dev enabled
+workers_dev = true
+preview_urls = false
+
 # Allowed origins for CORS (comma-separated)
 # Update with your actual deployed app URL
 [vars]
 ALLOWED_ORIGINS = "https://my-personal-expenses-85d9c.web.app,https://my-personal-expenses-85d9c.firebaseapp.com"
+
+# ── SMS Configuration (feature flags — NOT secrets) ──────────────────────
+# SMS is DISABLED by default. Set SMS_ENABLED = "true" only after:
+#   1. CircuitDigest account setup + API key stored as secret
+#   2. All 3 recipient phones OTP-verified on CircuitDigest
+#   3. Template 105 availability confirmed
+#   4. Dry-run testing completed successfully
+SMS_ENABLED = "true"
+SMS_DRY_RUN = "false"
+SMS_PROVIDER = "circuitdigest"
+SMS_REMINDER_TIME = "17:30"
+CIRCUITDIGEST_TEMPLATE_ID = "105"
+
+# ── SMS Secrets (configure via: npx wrangler secret put <NAME>) ──────────
+# CIRCUITDIGEST_API_KEY    — CircuitDigest Cloud API key
+# SMS_RECIPIENT_SELF       — Your phone: +919XXXXXXXXX
+# SMS_RECIPIENT_FATHER     — Father's phone: +919XXXXXXXXX
+# SMS_RECIPIENT_MOTHER     — Mother's phone: +919XXXXXXXXX
+#
+# To disable SMS immediately: change SMS_ENABLED to "false" and redeploy.
+# To test without sending: keep SMS_DRY_RUN = "true" (validates everything
+# except actual provider contact).
 
 # KV Namespace binding
 # Replace the ID below after running: npx wrangler kv namespace create PUSH_SUBS

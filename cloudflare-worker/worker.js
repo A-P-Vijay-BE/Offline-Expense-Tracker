@@ -1,5 +1,6 @@
-// ── Water Reminder Push Server (Cloudflare Worker) ────────────────────────
-// A lightweight Web Push server that sends daily reminder pushes.
+// ── Water Reminder Push & SMS Server (Cloudflare Worker) ──────────────────
+// A lightweight server that sends Web Push notifications and SMS reminders
+// for Thanneer Murai (water rotation) schedules.
 //
 // Endpoints:
 //   POST /subscribe    — Register push subscription + rotation schedules
@@ -7,21 +8,42 @@
 //   POST /sync         — Update a user's rotation schedules
 //   POST /test-push    — Send immediate test push (with optional message)
 //   POST /send-message — Send custom message notification to a user
-//   GET  /remind       — Cron endpoint: check schedules & send pushes
+//   POST /test-sms     — Test SMS flow (admin, requires API_KEY)
+//   GET  /remind       — Cron endpoint: check schedules & send pushes + SMS
+//   GET  /sms-status   — SMS delivery status & quota (admin, requires API_KEY)
 //   GET  /health       — Health check
 //
 // Security:
 //   - /subscribe, /unsubscribe, /sync, /test-push, /send-message — require Bearer API_KEY
 //   - /remind — requires Bearer CRON_SECRET
+//   - /sms-status — requires Bearer API_KEY
 //   - CORS restricted to allowed origins
+//   - SMS credentials never exposed to frontend
+//   - No public Send SMS endpoint
 //
 // Storage: Cloudflare KV (PUSH_SUBS namespace)
 //   Key: "user:{userId}"  Value: { subscription, rotations, lastPushDate, ... }
+//   Key: "sms-state:*"    Value: SMS delivery state (idempotency + tracking)
+//   Key: "sms-quota-counters" Value: Quota enforcement counters
 //
-// Push: Web Push protocol with VAPID (ECDSA P-256 signing, no payload)
-//   The push just WAKES the SW — the SW checks IndexedDB locally.
-//   This avoids Web Push payload encryption complexity while being fully
-//   production-ready.
+// Push: Web Push protocol with VAPID (ECDSA P-256 signing, optional payload)
+// SMS: CircuitDigest Cloud API (free tier: 15/day, 100/month)
+//   SMS is a SEPARATE channel — failures don't affect push, and vice versa.
+
+import {
+  createCircuitDigestProvider,
+  createFast2SmsProvider,
+  createMockProvider,
+  validateIndianPhone,
+  maskPhone,
+  SmsStatus,
+} from "./sms-provider.js";
+
+import {
+  createSmsService,
+  createSmsLogEntry,
+  loadRecipients,
+} from "./sms-service.js";
 
 // ── VAPID JWT Helpers ──────────────────────────────────────────────────────
 
@@ -616,8 +638,302 @@ async function handleRemind(request, env) {
     cursor = listResult.list_complete ? null : listResult.cursor;
   } while (cursor);
 
-  console.log(`[Remind] Done: ${JSON.stringify(results)}`);
-  return jsonResponse({ ...results, date: today, time: currentTime, windowStart }, 200, request, env);
+  console.log(`[Remind] Push done: ${JSON.stringify(results)}`);
+
+  // ── SMS Notification (independent channel) ─────────────────
+  // Runs AFTER push is complete. SMS failures never affect push results.
+  // Uses the same rotation eligibility logic — no duplicate Thanneer Murai engine.
+  let smsResults = null;
+  try {
+    // Collect ALL due rotations across all users for SMS
+    // (SMS goes to fixed family recipients, not per-user push subscribers)
+    const allDueRotations = [];
+    let smsCursor = null;
+    do {
+      const listResult = await env.PUSH_SUBS.list({
+        prefix: "user:",
+        cursor: smsCursor,
+        limit: 100,
+      });
+      for (const key of listResult.keys) {
+        const userData = await env.PUSH_SUBS.get(key.name, { type: "json" });
+        if (!userData?.rotations?.length) continue;
+        for (const rot of userData.rotations) {
+          if (!isRotationDueToday(rot, today)) continue;
+          const reminderTime = rot.reminderTime || "17:30";
+          if (isTimeInWindow(reminderTime, windowStart, currentTime)) {
+            // Avoid duplicate rotation entries
+            if (!allDueRotations.some((r) => r.id === rot.id || r.name === rot.name)) {
+              allDueRotations.push(rot);
+            }
+          }
+        }
+      }
+      smsCursor = listResult.list_complete ? null : listResult.cursor;
+    } while (smsCursor);
+
+    if (allDueRotations.length > 0) {
+      smsResults = await handleSmsReminder(env, allDueRotations, today, currentTime);
+    }
+  } catch (smsErr) {
+    // SMS errors are isolated — log but don't affect the response
+    console.error(`[SMS] Error in remind handler: ${smsErr.message}`);
+    smsResults = { error: smsErr.message };
+  }
+
+  return jsonResponse({
+    ...results,
+    date: today,
+    time: currentTime,
+    windowStart,
+    sms: smsResults,
+  }, 200, request, env);
+}
+
+// ── SMS Integration ───────────────────────────────────────────────────────
+// Sends Thanneer Murai reminder SMS to authorized family members.
+// Runs alongside push notifications — completely independent channels.
+//
+// Configuration (all via env vars / secrets):
+//   SMS_ENABLED       — "true" to enable (default: "false")
+//   SMS_DRY_RUN       — "true" for mock mode (default: "true")
+//   SMS_PROVIDER      — "circuitdigest" or "mock" (default: "circuitdigest")
+//   SMS_REMINDER_TIME — "HH:MM" in IST (default: "17:30")
+//   CIRCUITDIGEST_API_KEY    — Provider API key (Worker Secret)
+//   CIRCUITDIGEST_TEMPLATE_ID — Template ID (default: "105")
+//   SMS_RECIPIENT_SELF       — Phone number for "self" (Worker Secret)
+//   SMS_RECIPIENT_FATHER     — Phone number for "father" (Worker Secret)
+//   SMS_RECIPIENT_MOTHER     — Phone number for "mother" (Worker Secret)
+
+/**
+ * Read SMS configuration from Worker env.
+ * Feature flags, provider selection, and operational config.
+ *
+ * @param {object} env — Worker environment
+ * @returns {object} SMS configuration
+ */
+function getSmsConfig(env) {
+  return {
+    enabled: env.SMS_ENABLED === "true",
+    dryRun: env.SMS_DRY_RUN !== "false", // Default true (safe)
+    provider: env.SMS_PROVIDER || "circuitdigest",
+    smsReminderTime: env.SMS_REMINDER_TIME || "17:30",
+    templateId: parseInt(env.CIRCUITDIGEST_TEMPLATE_ID || "105", 10),
+  };
+}
+
+/**
+ * Create the appropriate SMS provider based on configuration.
+ *
+ * @param {object} config — from getSmsConfig()
+ * @param {object} env — Worker environment
+ * @returns {object} SMS provider adapter
+ */
+function createSmsProvider(config, env) {
+  if (config.dryRun || config.provider === "mock") {
+    return createMockProvider();
+  }
+
+  if (config.provider === "fast2sms") {
+    if (!env.FAST2SMS_API_KEY) {
+      console.error("[SMS] FAST2SMS_API_KEY secret not configured");
+      return createMockProvider({ shouldFail: true, failureReason: "Fast2SMS API key not configured" });
+    }
+    return createFast2SmsProvider({ apiKey: env.FAST2SMS_API_KEY });
+  }
+
+  if (config.provider === "circuitdigest") {
+    if (!env.CIRCUITDIGEST_API_KEY) {
+      console.error("[SMS] CIRCUITDIGEST_API_KEY secret not configured");
+      return createMockProvider({ shouldFail: true, failureReason: "CircuitDigest API key not configured" });
+    }
+    return createCircuitDigestProvider({
+      apiKey: env.CIRCUITDIGEST_API_KEY,
+      templateId: config.templateId,
+    });
+  }
+
+  console.warn(`[SMS] Unknown provider "${config.provider}", using mock`);
+  return createMockProvider();
+}
+
+/**
+ * Handle SMS sending for Thanneer Murai reminders.
+ * Called from handleRemind() when SMS is enabled and rotations are due.
+ *
+ * IMPORTANT: This is completely isolated from push notification delivery.
+ * SMS failures NEVER affect push, and push failures NEVER affect SMS.
+ *
+ * @param {object} env — Worker environment
+ * @param {Array} dueRotations — rotations due today (from existing push logic)
+ * @param {string} today — IST date "YYYY-MM-DD"
+ * @param {string} currentTime — IST time "HH:MM"
+ * @returns {Promise<object|null>} SMS results or null if disabled/skipped
+ */
+async function handleSmsReminder(env, dueRotations, today, currentTime) {
+  const config = getSmsConfig(env);
+
+  // ── Feature flag check ─────────────────────────────────────
+  if (!config.enabled) {
+    return null; // SMS disabled — silent skip
+  }
+
+  // ── Recipient configuration check ──────────────────────────
+  const recipients = loadRecipients(env);
+  if (recipients.length === 0) {
+    console.warn("[SMS] No recipient phone numbers configured");
+    return { skipped: true, reason: "No recipients configured" };
+  }
+
+  // ── Create provider and service ────────────────────────────
+  const provider = createSmsProvider(config, env);
+  const smsService = createSmsService({
+    provider,
+    kv: env.PUSH_SUBS, // Reuse the same KV namespace (SMS keys have distinct prefix)
+    validatePhone: validateIndianPhone,
+  });
+
+  // ── Send reminder batch ────────────────────────────────────
+  try {
+    const results = await smsService.sendReminderBatch({
+      today,
+      currentTime,
+      dueRotations,
+      recipients,
+      config: {
+        smsReminderTime: config.smsReminderTime,
+        dryRun: config.dryRun,
+      },
+    });
+
+    // Structured log (no secrets)
+    const logEntry = createSmsLogEntry(results);
+    console.log(`[SMS] ${JSON.stringify(logEntry)}`);
+
+    return results;
+  } catch (err) {
+    // SMS failure must NEVER propagate to affect push notifications
+    console.error(`[SMS] Unexpected error: ${err.message}`);
+    return { error: err.message };
+  }
+}
+
+/**
+ * GET /sms-status — Admin endpoint showing SMS delivery state and quota.
+ * Requires API_KEY auth. Never exposes full phone numbers or API keys.
+ */
+async function handleSmsStatus(request, env) {
+  const config = getSmsConfig(env);
+  const recipients = loadRecipients(env);
+
+  // Load quota counters
+  let quota = null;
+  try {
+    quota = await env.PUSH_SUBS.get("sms-quota-counters", { type: "json" });
+  } catch { /* KV read failed */ }
+
+  // Load recent delivery states (today only)
+  const today = todayIST();
+  const deliveryStates = [];
+  const prefix = `sms-state:thanneer-murai:${today}`;
+
+  try {
+    const list = await env.PUSH_SUBS.list({ prefix, limit: 20 });
+    for (const key of list.keys) {
+      const state = await env.PUSH_SUBS.get(key.name, { type: "json" });
+      if (state) {
+        deliveryStates.push({
+          key: key.name.replace("sms-state:", ""),
+          status: state.status,
+          updatedAt: state.updatedAt,
+          error: state.error || null,
+        });
+      }
+    }
+  } catch { /* KV list failed */ }
+
+  return jsonResponse({
+    smsEnabled: config.enabled,
+    dryRun: config.dryRun,
+    provider: config.provider,
+    reminderTime: config.smsReminderTime,
+    templateId: config.templateId,
+    recipientsConfigured: recipients.map((r) => ({
+      id: r.id,
+      phone: maskPhone(r.phoneE164),
+    })),
+    quota: quota || "not_initialized",
+    todayDeliveries: deliveryStates,
+    todayIST: today,
+    timeIST: currentTimeIST(),
+  }, 200, request, env);
+}
+
+/**
+ * POST /test-sms — Send a test SMS to verify the full SMS flow.
+ * Requires API_KEY auth. Uses current SMS config (dry-run or live).
+ *
+ * Body: { rotationName? } — optional rotation name for the test message
+ * Default: "Test Thanneer Murai"
+ */
+async function handleTestSms(request, env) {
+  const config = getSmsConfig(env);
+
+  if (!config.enabled) {
+    return jsonResponse({ error: "SMS is disabled (SMS_ENABLED=false)" }, 400, request, env);
+  }
+
+  let rotationName = "Test Thanneer Murai";
+  try {
+    const body = await request.json();
+    if (body.rotationName) rotationName = body.rotationName;
+  } catch { /* No body or invalid JSON — use default */ }
+
+  // Create a fake test rotation
+  const testRotation = {
+    id: "test-sms-" + Date.now(),
+    name: rotationName,
+    reminderTime: config.smsReminderTime,
+  };
+
+  const today = todayIST();
+  const currentTime = currentTimeIST();
+
+  // Load recipients
+  const recipients = loadRecipients(env);
+  if (recipients.length === 0) {
+    return jsonResponse({ error: "No SMS recipients configured" }, 400, request, env);
+  }
+
+  // Create provider and service
+  const provider = createSmsProvider(config, env);
+  const smsService = createSmsService({
+    provider,
+    kv: env.PUSH_SUBS,
+    validatePhone: validateIndianPhone,
+  });
+
+  // Send — bypasses time/grace checks by using current time as reminder time
+  const results = await smsService.sendReminderBatch({
+    today,
+    currentTime,
+    dueRotations: [testRotation],
+    recipients,
+    config: {
+      smsReminderTime: currentTime, // Force: treat "now" as reminder time
+      dryRun: config.dryRun,
+    },
+  });
+
+  const logEntry = createSmsLogEntry(results);
+  console.log(`[TestSMS] ${JSON.stringify(logEntry)}`);
+
+  return jsonResponse({
+    test: true,
+    rotationName,
+    dryRun: config.dryRun,
+    ...results,
+  }, 200, request, env);
 }
 
 /**
@@ -655,13 +971,22 @@ async function handleTestPush(request, env) {
     : null;
 
   console.log(`[TestPush] Sending to ${userId}${payload ? " with message" : " (empty)"}`);
+
+  // Return full debug info for troubleshooting
+  const endpoint = userData.subscription.endpoint;
+  const hasKeys = !!(userData.subscription.keys?.p256dh && userData.subscription.keys?.auth);
   const pushResult = await sendWebPush(userData.subscription, env, payload);
 
-  if (pushResult.success) {
-    return jsonResponse({ success: true, message: "Push sent! Check your phone 📱" }, 200, request, env);
-  } else {
-    return jsonResponse({ success: false, error: pushResult.error }, 500, request, env);
-  }
+  return jsonResponse({
+    ...pushResult,
+    debug: {
+      endpoint: endpoint.slice(0, 60) + "...",
+      endpointDomain: new URL(endpoint).hostname,
+      hasP256dh: hasKeys,
+      hadPayload: !!payload,
+      subscribedAt: userData.subscribedAt,
+    },
+  }, pushResult.success ? 200 : 500, request, env);
 }
 
 /**
@@ -708,6 +1033,30 @@ async function handleSendMessage(request, env) {
     console.error(`[SendMessage] ❌ Failed for ${userId}: ${pushResult.error}`);
     return jsonResponse({ success: false, error: pushResult.error }, 500, request, env);
   }
+}
+
+/**
+ * GET /users — List all subscribed users (admin endpoint, requires API_KEY).
+ */
+async function handleListUsers(request, env) {
+  const users = [];
+  let cursor = null;
+  do {
+    const list = await env.PUSH_SUBS.list({ prefix: "user:", cursor, limit: 100 });
+    for (const key of list.keys) {
+      const data = await env.PUSH_SUBS.get(key.name, { type: "json" });
+      users.push({
+        userId: key.name.replace("user:", ""),
+        rotations: data?.rotations?.length || 0,
+        expired: !!data?.subscriptionExpired,
+        subscribedAt: data?.subscribedAt || null,
+        updatedAt: data?.updatedAt || null,
+      });
+    }
+    cursor = list.list_complete ? null : list.cursor;
+  } while (cursor);
+
+  return jsonResponse({ total: users.length, users }, 200, request, env);
 }
 
 /**
@@ -765,6 +1114,33 @@ export default {
       // Health check (no auth needed)
       if (pathname === "/health") {
         return handleHealth(request, env);
+      }
+
+      // Admin: list users (requires API key, GET)
+      if (pathname === "/users") {
+        if (!verifyApiKey(request, env)) {
+          return jsonResponse({ error: "Unauthorized" }, 401, request, env);
+        }
+        return handleListUsers(request, env);
+      }
+
+      // Admin: SMS delivery status (requires API key, GET)
+      if (pathname === "/sms-status") {
+        if (!verifyApiKey(request, env)) {
+          return jsonResponse({ error: "Unauthorized" }, 401, request, env);
+        }
+        return handleSmsStatus(request, env);
+      }
+
+      // Admin: Test SMS (requires API key, POST)
+      if (pathname === "/test-sms") {
+        if (request.method !== "POST") {
+          return jsonResponse({ error: "Method not allowed" }, 405, request, env);
+        }
+        if (!verifyApiKey(request, env)) {
+          return jsonResponse({ error: "Unauthorized" }, 401, request, env);
+        }
+        return handleTestSms(request, env);
       }
 
       // App endpoints (require API key)
