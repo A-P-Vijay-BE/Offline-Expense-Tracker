@@ -36,6 +36,7 @@ SMS_ENABLED = "true"
 SMS_DRY_RUN = "false"
 SMS_PROVIDER = "circuitdigest"
 SMS_REMINDER_TIME = "17:30"
+SMS_EVENT_TIME = "18:00"
 CIRCUITDIGEST_TEMPLATE_ID = "105"
 
 # ── SMS Secrets (configure via: npx wrangler secret put <NAME>) ──────────

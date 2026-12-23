@@ -104,6 +104,19 @@ function monthKey(dateStr) {
   return dateStr.slice(0, 7);
 }
 
+/**
+ * Convert 24-hour "HH:MM" to 12-hour "hh:MM AM/PM" format.
+ * "17:30" → "05:30 PM", "09:00" → "09:00 AM", "00:00" → "12:00 AM"
+ * @param {string} time24 — "HH:MM"
+ * @returns {string}
+ */
+function to12HourFormat(time24) {
+  const [h, m] = time24.split(":").map(Number);
+  const period = h >= 12 ? "PM" : "AM";
+  const hour12 = h === 0 ? 12 : h > 12 ? h - 12 : h;
+  return `${String(hour12).padStart(2, "0")}:${String(m).padStart(2, "0")} ${period}`;
+}
+
 // ── Recipient Configuration ──────────────────────────────────────────────
 
 /**
@@ -457,9 +470,11 @@ export function createSmsService({ provider, kv, validatePhone }) {
         const eventKey = `${today}:${rotationId}`;
 
         // Template variables — per rotation
+        // Use event time (actual thanneer murai time) for display, not reminder trigger time
+        const eventTime = config.smsEventTime || "18:00";
         const templateVariables = {
           rotationName,
-          reminderTime: rotation.reminderTime || config.smsReminderTime || "17:30",
+          reminderTime: to12HourFormat(eventTime),
         };
 
         for (let ri = 0; ri < recipientValidation.recipients.length; ri++) {
@@ -633,4 +648,5 @@ export {
   validateRecipients,
   buildIdempotencyKey,
   checkQuota,
+  to12HourFormat,
 };

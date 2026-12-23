@@ -397,13 +397,19 @@ self.addEventListener("push", (event) => {
           notified = true;
         }
 
-        // If push arrived but no rotation is due, show a minimal notification
-        // (Chrome requires a visible notification for every push)
+        // If push arrived but no rotation is due, show a helpful notification.
+        // Chrome REQUIRES a visible notification for every push event.
         if (!notified) {
-          const shownRaw = (await getSetting("sw-shown-notifications")) || [];
-          if (!shownRaw.includes(`push-noop:${today}`)) {
-            console.log("[SW] Push received but no rotation due today — silent");
-          }
+          await self.registration.showNotification("📱 My Expenses", {
+            body: "Nee nalla track pannra! Open the app to see your progress 💪",
+            tag: "push-general",
+            icon: "/icons/icon-192.png",
+            badge: "/icons/icon-192.png",
+            vibrate: [200, 100, 200],
+            data: { type: "general-push", url: "/" },
+            actions: [{ action: "open", title: "Open App" }],
+          });
+          console.log("[SW] Push received, no rotation due — showed general notification");
         }
       } catch (err) {
         console.error("[SW] Push handler error:", err);

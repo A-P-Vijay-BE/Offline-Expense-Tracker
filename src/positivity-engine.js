@@ -69,7 +69,7 @@ const MONDAY_SUBS = [
  * Uses a seeded random (day-based) so the greeting stays consistent
  * throughout the session but changes each day.
  *
- * @param {string} [name] — user's display name
+ * @param {string} [name]  user's display name
  * @returns {{ text: string, emoji: string, sub: string, fullGreeting: string, period: string }}
  */
 export function getPositiveGreeting(name) {
@@ -115,13 +115,13 @@ export function getPositiveGreeting(name) {
  * Get an encouraging message after logging a transaction.
  *
  * @param {object} opts
- * @param {"credit"|"debit"|"transfer"} opts.type — transaction type
- * @param {number} opts.amount — transaction amount
- * @param {string} [opts.category] — expense category
- * @param {number} opts.todayCount — number of entries today
- * @param {number} opts.monthSpent — total spent this month
- * @param {number} opts.monthBudget — total budget this month (0 if no budget)
- * @param {number} opts.streak — current tracking streak in days
+ * @param {"credit"|"debit"|"transfer"} opts.type  transaction type
+ * @param {number} opts.amount  transaction amount
+ * @param {string} [opts.category]  expense category
+ * @param {number} opts.todayCount  number of entries today
+ * @param {number} opts.monthSpent  total spent this month
+ * @param {number} opts.monthBudget  total budget this month (0 if no budget)
+ * @param {number} opts.streak  current tracking streak in days
  * @returns {{ message: string, type: "success"|"info" }}
  */
 export function getPostEntryMessage(opts) {
@@ -216,30 +216,12 @@ export function getPostEntryMessage(opts) {
       "😊 Balance is key — enjoy life!",
       "🎭 Fun is part of living well! Tracked!",
     ],
-    Rent: [
-      "🏠 Rent paid — roof over head secured!",
-      "🏡 Home sweet home! Essential expense tracked!",
-    ],
-    EMI: [
-      "🏦 EMI on time — credit score loves you!",
-      "💳 EMI tracked! Responsible borrowing! 👍",
-    ],
-    Investment: [
-      "📈 Investing! Future-nee romba rich aaguvaa!",
-      "🌱 Money planted — watch it grow!",
-    ],
-    Utilities: [
-      "💡 Utilities paid — basic needs covered!",
-      "🔌 Electricity, water — essentials handled!",
-    ],
-    Gift: [
-      "🎁 Gift giving = spreading joy! Beautiful!",
-      "💝 Generosity tracked — nalla manam irukku!",
-    ],
-    Other: [
-      "📝 Tracked! Nee miss pannala, super!",
-      "✅ Every expense deserves to be noted!",
-    ],
+    Rent: ["🏠 Rent paid — roof over head secured!", "🏡 Home sweet home! Essential expense tracked!"],
+    EMI: ["🏦 EMI on time — credit score loves you!", "💳 EMI tracked! Responsible borrowing! 👍"],
+    Investment: ["📈 Investing! Future-nee romba rich aaguvaa!", "🌱 Money planted — watch it grow!"],
+    Utilities: ["💡 Utilities paid — basic needs covered!", "🔌 Electricity, water — essentials handled!"],
+    Gift: ["🎁 Gift giving = spreading joy! Beautiful!", "💝 Generosity tracked — nalla manam irukku!"],
+    Other: ["📝 Tracked! Nee miss pannala, super!", "✅ Every expense deserves to be noted!"],
   };
 
   if (category && categoryMessages[category]) {

@@ -11,6 +11,7 @@ import {
   AUTHORIZED_RECIPIENTS,
   QUOTA_LIMITS,
   GRACE_PERIOD_MINUTES,
+  to12HourFormat,
   todayIST,
   currentTimeIST,
   isoWeekKey,
@@ -141,6 +142,15 @@ describe("Date helpers", () => {
   it("monthKey returns YYYY-MM format", () => {
     expect(monthKey("2026-12-22")).toBe("2026-12");
     expect(monthKey("2026-01-01")).toBe("2026-01");
+  });
+
+  it("to12HourFormat converts 24h to 12h AM/PM", () => {
+    expect(to12HourFormat("17:30")).toBe("05:30 PM");
+    expect(to12HourFormat("09:00")).toBe("09:00 AM");
+    expect(to12HourFormat("00:00")).toBe("12:00 AM");
+    expect(to12HourFormat("12:00")).toBe("12:00 PM");
+    expect(to12HourFormat("23:59")).toBe("11:59 PM");
+    expect(to12HourFormat("06:15")).toBe("06:15 AM");
   });
 });
 

@@ -718,6 +718,7 @@ function getSmsConfig(env) {
     dryRun: env.SMS_DRY_RUN !== "false", // Default true (safe)
     provider: env.SMS_PROVIDER || "circuitdigest",
     smsReminderTime: env.SMS_REMINDER_TIME || "17:30",
+    smsEventTime: env.SMS_EVENT_TIME || "18:00",
     templateId: parseInt(env.CIRCUITDIGEST_TEMPLATE_ID || "105", 10),
   };
 }
