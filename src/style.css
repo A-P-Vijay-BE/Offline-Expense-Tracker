@@ -4564,6 +4564,8 @@ a:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  overflow-x: hidden;
+  max-width: 100%;
 }
 
 /* KPI Snapshot Strip */
@@ -5116,6 +5118,8 @@ a:focus-visible {
   display: none;
   flex-direction: column;
   gap: 16px;
+  overflow-x: hidden;
+  max-width: 100%;
 }
 
 .insights-tab-content.active {
@@ -5142,6 +5146,9 @@ a:focus-visible {
   border-radius: var(--radius-lg);
   padding: 20px;
   box-shadow: var(--shadow-card);
+  overflow-x: hidden;
+  box-sizing: border-box;
+  max-width: 100%;
 }
 
 .insights-section--full {
@@ -12417,7 +12424,173 @@ textarea.chat-input::placeholder {
     font-size: 0.65rem;
     padding: 6px 8px;
   }
+}
 
+/* ── Insights & Analysis — Full Mobile Responsive ─────────────────────────── */
+@media (max-width: 414px) {
+  /* Prevent horizontal scroll */
+  .insights-panel {
+    gap: 10px;
+    overflow-x: hidden;
+  }
+
+  .insights-tab-content {
+    gap: 10px;
+  }
+
+  /* Reduce section card padding so content gets more space */
+  .insights-section {
+    padding: 10px;
+    border-radius: 12px;
+  }
+
+  .insights-section--full {
+    padding: 8px;
+  }
+
+  .section-heading h2 {
+    font-size: 0.82rem;
+  }
+
+  /* Heatmap inside section — reduce its own padding to avoid double-padding */
+  .insights-section .daily-heatmap {
+    padding: 8px 6px;
+    gap: 6px;
+    border-radius: 12px;
+    margin: 0 -2px;
+  }
+
+  /* Stats bar — allow wrapping for large amounts */
+  .heatmap__stats {
+    padding: 6px 4px;
+    flex-wrap: wrap;
+    gap: 2px;
+    border-radius: 8px;
+  }
+
+  .heatmap__stat {
+    min-width: 28%;
+  }
+
+  .heatmap__stat-value {
+    font-size: 0.62rem;
+    white-space: normal;
+    text-align: center;
+    word-break: break-word;
+  }
+
+  .heatmap__stat-label {
+    font-size: 0.5rem;
+  }
+
+  .heatmap__stat-divider {
+    height: 20px;
+    margin: 0 2px;
+  }
+
+  /* Grid cells — tighter for small screens */
+  .heatmap__grid {
+    gap: 2px;
+  }
+
+  .heatmap__cell {
+    padding: 2px 1px;
+    border-radius: 6px;
+  }
+
+  .heatmap__num { font-size: 0.6rem; }
+  .heatmap__tdate { font-size: 0.42rem; }
+  .heatmap__amt { font-size: 0.5rem; }
+  .heatmap__wday { font-size: 0.46rem; padding: 2px 0 3px; }
+
+  /* Spending stats grid (Analysis section) */
+  .spending-stats {
+    gap: 6px;
+  }
+  .spending-stats__item {
+    padding: 10px 6px;
+  }
+  .spending-stats__label { font-size: 0.6rem; }
+  .spending-stats__value { font-size: 0.88rem; }
+  .spending-stats__value--small { font-size: 0.76rem; }
+
+  /* Subtabs — compact for 4 items in 360px */
+  .insights-subtabs {
+    gap: 2px;
+    padding: 2px;
+  }
+
+  .insights-subtab {
+    padding: 6px 6px;
+    font-size: 0.62rem;
+    gap: 2px;
+  }
+
+  .insights-subtab svg {
+    width: 11px;
+    height: 11px;
+  }
+
+  /* KPI strip — ensure no overflow */
+  .insights-kpi-strip {
+    gap: 4px;
+  }
+
+  .insights-kpi-strip__card {
+    padding: 8px 2px;
+  }
+
+  .insights-kpi-strip__value {
+    font-size: 0.75rem;
+    word-break: break-word;
+  }
+
+  .insights-kpi-strip__label {
+    font-size: 0.58rem;
+  }
+
+  .insights-kpi-strip__sub {
+    font-size: 0.55rem;
+  }
+
+  /* Scale row */
+  .heatmap__scale-row { gap: 4px; flex-wrap: wrap; }
+  .heatmap__scale { gap: 2px; font-size: 0.48rem; }
+  .heatmap__scale-box { width: 10px; height: 10px; border-radius: 2px; }
+  .heatmap__no-spend-badge { font-size: 0.5rem; padding: 2px 6px; }
+
+  /* Moon legend + fest strip */
+  .heatmap__moon-chip { padding: 3px 5px; font-size: 0.54rem; }
+  .heatmap__fest-chip { padding: 3px 6px; }
+  .heatmap__fest-chip-name { font-size: 0.54rem; }
+  .heatmap__fest-chip-emoji { font-size: 0.68rem; }
+
+  /* Day detail panel */
+  .heatmap__day-detail { padding: 8px; border-radius: 10px; }
+}
+
+/* ── Extra small phones (≤340px like SE) ──────────────────────────────────── */
+@media (max-width: 340px) {
+  .insights-section {
+    padding: 8px;
+  }
+
+  .insights-section .daily-heatmap {
+    padding: 6px 4px;
+    margin: 0 -4px;
+  }
+
+  .heatmap__cell { padding: 1px; border-radius: 4px; }
+  .heatmap__num { font-size: 0.54rem; }
+  .heatmap__tdate { font-size: 0.38rem; }
+  .heatmap__grid { gap: 1.5px; }
+
+  .insights-subtab {
+    padding: 5px 4px;
+    font-size: 0.58rem;
+  }
+
+  .insights-subtab svg { display: none; }
 }
 
 /* ══════════════════════════════════════════════════════════════════════════════
