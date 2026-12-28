@@ -2108,18 +2108,6 @@ details[open] > .dash-section__toggle .dash-section__chevron {
   align-items: flex-end;
   gap: 10px;
 }
-.account-sparkline {
-  flex-shrink: 0;
-  opacity: 0.7;
-  transition: opacity 0.2s;
-}
-.account-card:hover .account-sparkline {
-  opacity: 1;
-}
-.account-sparkline svg {
-  display: block;
-}
-
 .account-card-actions {
   display: flex;
   gap: 7px;

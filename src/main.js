@@ -6544,53 +6544,6 @@ function renderAccounts() {
     other: "Other",
   };
 
-  /**
-   * Generate a tiny SVG sparkline for the last 7 days of spending in an account.
-   * Returns HTML string or empty string if insufficient data.
-   */
-  // Pre-build a lookup map for sparkline data: { "dateKey|accountId" → total }
-  // Single pass over cachedExpenses instead of O(n × 7 × accounts)
-  const _sparkMap = {};
-  for (const e of cachedExpenses) {
-    if (e.deleted || normalizeType(e.type) !== "debit") continue;
-    const mapKey = `${e.dateKey}|${e.accountId}`;
-    _sparkMap[mapKey] = (_sparkMap[mapKey] || 0) + (Number(e.amount) || 0);
-  }
-
-  const buildSparkline = (accountId) => {
-    const today = new Date();
-    const days = [];
-    for (let i = 6; i >= 0; i--) {
-      const d = new Date(today);
-      d.setDate(d.getDate() - i);
-      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-      days.push(_sparkMap[`${key}|${accountId}`] || 0);
-    }
-    // Don't show sparkline if no spending at all
-    if (days.every((v) => v === 0)) return "";
-
-    const max = Math.max(...days, 1);
-    const w = 80, h = 24, px = w / 6;
-    const points = days.map((v, i) => `${i * px},${h - (v / max) * (h - 2) - 1}`).join(" ");
-    // Gradient fill area
-    const areaPoints = `0,${h} ${points} ${w},${h}`;
-
-    return `
-      <div class="account-sparkline" title="Last 7 days spending">
-        <svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" preserveAspectRatio="none">
-          <defs>
-            <linearGradient id="spark-${accountId.slice(0, 8)}" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="var(--color-primary)" stop-opacity="0.25"/>
-              <stop offset="100%" stop-color="var(--color-primary)" stop-opacity="0"/>
-            </linearGradient>
-          </defs>
-          <polygon points="${areaPoints}" fill="url(#spark-${accountId.slice(0, 8)})" />
-          <polyline points="${points}" fill="none" stroke="var(--color-primary)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
-      </div>
-    `;
-  };
-
   const TYPE_EMOJIS = {
     cash: "💵", bank: "🏦", savings: "🐷", credit: "💳", wallet: "👛", other: "📋",
   };
@@ -6604,7 +6557,6 @@ function renderAccounts() {
       account.syncStatus === "synced" ? "Synced" : account.syncStatus === "error" ? "Sync failed" : "Pending";
     const typeLabel = TYPE_LABELS[account.type] || account.type || "";
     const balanceClass = balance < 0 ? "negative-balance" : "";
-    const sparkline = buildSparkline(account.id);
     const emoji = account.emoji || TYPE_EMOJIS[account.type] || "📋";
     const color = account.color || TYPE_COLORS[account.type] || "#64748b";
     return `
@@ -6624,7 +6576,6 @@ function renderAccounts() {
           <span class="balance-label">Current Balance</span>
           <div class="account-balance__row">
             <strong class="balance-amount">${escapeHtml(formatMoney(balance))}</strong>
-            ${sparkline}
           </div>
         </div>
         <div class="account-card-actions">

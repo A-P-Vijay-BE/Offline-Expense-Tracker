@@ -201,7 +201,10 @@ export function initSwipeToDelete(listEl, onDelete) {
  */
 export function withViewTransition(updateFn) {
   if (document.startViewTransition) {
-    return document.startViewTransition(updateFn).finished;
+    // Catch "AbortError" silently — mobile browsers abort transitions when
+    // viewport size changes (e.g., virtual keyboard open/close).
+    const transition = document.startViewTransition(updateFn);
+    return transition.finished.catch(() => {});
   }
   updateFn();
   return Promise.resolve();
