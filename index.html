@@ -3,8 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#059669" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#0f172a" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#167D59" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0D1620" media="(prefers-color-scheme: dark)" />
     <meta name="description" content="Offline-first personal expense tracker" />
     <meta name="color-scheme" content="light dark" />
     <meta
@@ -694,24 +694,20 @@
           <span class="ptr-indicator__text">Pull to refresh</span>
         </div>
 
-        <!-- Dashboard Greeting -->
+        <!-- Dashboard Greeting + Quote (merged) -->
         <div class="dashboard-greeting" id="dashboardGreeting">
-          <div class="dashboard-greeting__avatar" id="dashboardAvatar">U</div>
-          <div class="dashboard-greeting__text">
-            <h2 id="dashboardHello">Hello!</h2>
-            <p class="dashboard-greeting__sub" id="dashboardGreetingSub"></p>
-            <p class="dashboard-greeting__date" id="dashboardDate"></p>
+          <div class="dashboard-greeting__main">
+            <div class="dashboard-greeting__avatar" id="dashboardAvatar">U</div>
+            <div class="dashboard-greeting__text">
+              <h2 id="dashboardHello">Hello!</h2>
+              <p class="dashboard-greeting__sub" id="dashboardGreetingSub"></p>
+            </div>
+            <div class="streak-badge streak-badge--none" id="streakBadge" title="Tracking streak">
+              <span id="streakEmoji">💫</span>
+              <span id="streakText">Start your streak!</span>
+            </div>
           </div>
-          <div class="streak-badge streak-badge--none" id="streakBadge" title="Tracking streak">
-            <span id="streakEmoji">💫</span>
-            <span id="streakText">Start your streak!</span>
-          </div>
-        </div>
-
-        <!-- Daily Positivity Quote -->
-        <div class="daily-quote" id="dailyQuote">
-          <span class="daily-quote__icon">💡</span>
-          <span class="daily-quote__text" id="dailyQuoteText"></span>
+          <p class="dashboard-greeting__date" id="dashboardDate"></p>
         </div>
 
         <!-- Special Day Banner (birthdays, festivals, etc.) -->
@@ -729,8 +725,8 @@
           </div>
         </div>
 
-        <!-- Balance Hero Card -->
-        <article class="balance-hero dash-enter dash-enter--1" id="balanceHero">
+        <!-- Balance Hero Card (Progressive Disclosure) -->
+        <article class="balance-hero dash-enter dash-enter--1" id="balanceHero" data-widget="balance">
           <div class="hero-orb hero-orb--1"></div>
           <div class="hero-orb hero-orb--2"></div>
           <div class="hero-orb hero-orb--3"></div>
@@ -749,8 +745,10 @@
               </div>
               <span class="balance-hero__days" id="daysLeftLabel"></span>
             </div>
+            <p class="balance-hero__motivation" id="heroMotivation"></p>
           </div>
-          <div class="balance-hero__footer balance-hero__footer--trio">
+          <!-- Footer trio kept in DOM for JS but hidden — data moves to bottom sheet -->
+          <div class="balance-hero__footer balance-hero__footer--trio" hidden aria-hidden="true">
             <div class="balance-hero__metric balance-hero__metric--opening">
               <span class="balance-hero__metric-icon">
                 <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
@@ -782,28 +780,23 @@
             </div>
             <div class="balance-hero__acct-row" id="heroOpeningSub"></div>
           </div>
+          <!-- View Breakdown CTA -->
+          <button type="button" class="balance-hero__breakdown-cta" data-action="open-balance-sheet" aria-label="View balance breakdown">
+            View breakdown
+            <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
         </article>
 
         <!-- Insight Carousel -->
-        <div class="insight-carousel dash-enter dash-enter--2" id="insightCarousel">
+        <div class="insight-carousel dash-enter dash-enter--2" id="insightCarousel" data-widget="insights">
           <div class="insight-carousel__track" id="insightTrack">
             <!-- slides populated by JS -->
           </div>
           <div class="insight-carousel__dots" id="insightDots"></div>
         </div>
 
-        <!-- Weekly Recap Card (shown Sun evening / Monday) -->
-        <div class="weekly-recap hidden dash-enter dash-enter--3" id="weeklyRecapCard" aria-label="Weekly summary">
-          <!-- Populated by renderWeeklyRecap() -->
-        </div>
-
-        <!-- Monthly Recap Card (shown 1st-3rd of month) -->
-        <div class="monthly-recap hidden dash-enter dash-enter--3" id="monthlyRecapCard" aria-label="Monthly summary">
-          <!-- Populated by renderMonthlyRecap() -->
-        </div>
-
         <!-- Accounts Summary Card -->
-        <div class="dash-accounts-card dash-enter dash-enter--3" id="dashAccountsCard" data-action="view-accounts" role="button" tabindex="0" aria-label="View accounts">
+        <div class="dash-accounts-card dash-enter dash-enter--3" id="dashAccountsCard" data-action="open-accounts-sheet" role="button" tabindex="0" aria-label="View accounts" data-widget="accounts">
           <span class="dash-accounts-card__icon">
             <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="4" width="20" height="16" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
           </span>
@@ -817,7 +810,7 @@
         </div>
 
         <!-- Quick Stats (2x2 grid — all key metrics, no duplicates) -->
-        <div class="stats-grid dash-enter dash-enter--3">
+        <div class="stats-grid dash-enter dash-enter--3" data-widget="quick-stats">
           <div class="stats-grid__header" style="grid-column: 1 / -1">
             <span class="stats-grid__icon">
               <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
@@ -858,8 +851,14 @@
         <!-- Budget Alert (shows only when nearing limit) -->
         <div id="budgetAlertCard" class="budget-alert-card hidden" aria-live="polite"></div>
 
+        <!-- Widget Customize Trigger -->
+        <button type="button" class="widget-customize-trigger" data-action="open-widget-sheet" aria-label="Customize dashboard widgets">
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          Customize widgets
+        </button>
+
         <!-- View Category Breakdown link -->
-        <div class="dash-link-row dash-enter dash-enter--4">
+        <div class="dash-link-row dash-enter dash-enter--4" data-widget="category-breakdown">
           <button type="button" class="dash-link-btn" data-action="view-insights">
             <span class="dash-link-btn__icon-wrap">
               <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
@@ -875,7 +874,7 @@
         </div>
 
         <!-- Budget Progress Section (collapsible) -->
-        <details class="dash-section dash-enter dash-enter--4" aria-label="Budget overview" id="budgetSection">
+        <details class="dash-section dash-enter dash-enter--4" aria-label="Budget overview" id="budgetSection" data-widget="budget">
           <summary class="dash-section__toggle">
             <span class="dash-section__toggle-left">
               <svg aria-hidden="true" class="dash-section__icon dash-section__icon--budget" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4z"/></svg>
@@ -904,7 +903,7 @@
         </details>
 
         <!-- Recurring Transactions Section (collapsible) -->
-        <details class="dash-section dash-enter dash-enter--4" aria-label="Recurring transactions" id="recurringSection">
+        <details class="dash-section dash-enter dash-enter--4" aria-label="Recurring transactions" id="recurringSection" data-widget="recurring">
           <summary class="dash-section__toggle">
             <span class="dash-section__toggle-left">
               <svg aria-hidden="true" class="dash-section__icon dash-section__icon--recurring" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
@@ -925,7 +924,7 @@
         </details>
 
         <!-- Water Rotation (Thanneer Murai) Section (collapsible) -->
-        <details class="dash-section dash-enter dash-enter--4" open aria-label="Water turn reminders" id="waterRotationSection">
+        <details class="dash-section dash-enter dash-enter--4" open aria-label="Water turn reminders" id="waterRotationSection" data-widget="water-rotation">
           <summary class="dash-section__toggle">
             <span class="dash-section__toggle-left">
               <svg aria-hidden="true" class="dash-section__icon dash-section__icon--water" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
@@ -949,8 +948,18 @@
           </div>
         </details>
 
+        <!-- Weekly Recap Card (always visible, default collapsed) -->
+        <div class="weekly-recap dash-enter dash-enter--3" id="weeklyRecapCard" aria-label="Weekly summary" data-widget="weekly-recap">
+          <!-- Populated by renderWeeklyRecap() -->
+        </div>
+
+        <!-- Monthly Recap Card (shown 1st-3rd of month) -->
+        <div class="monthly-recap hidden dash-enter dash-enter--3" id="monthlyRecapCard" aria-label="Monthly summary" data-widget="monthly-recap">
+          <!-- Populated by renderMonthlyRecap() -->
+        </div>
+
         <!-- Recent Transactions Preview -->
-        <details class="dash-section dash-enter dash-enter--4" aria-label="Recent transactions">
+        <details class="dash-section dash-enter dash-enter--4" aria-label="Recent transactions" data-widget="recent-txns">
           <summary class="dash-section__toggle">
             <span class="dash-section__toggle-left">
               <svg aria-hidden="true" class="dash-section__icon dash-section__icon--recent" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
@@ -2598,6 +2607,11 @@
         <!-- Chat Messages (Transaction History) -->
         <div class="chat-messages" id="accountActivityList"></div>
 
+        <!-- Scroll-to-bottom button (WhatsApp style) -->
+        <button type="button" class="chat-scroll-btn hidden" id="chatScrollBtn" aria-label="Scroll to latest" title="Jump to latest">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+
         <!-- Quick Action Chips -->
         <div class="chat-quick-actions">
           <button type="button" class="chat-chip chat-chip--debit" data-chat-type="debit">
@@ -3046,6 +3060,149 @@
           <div class="water-cal__grid" id="waterCalGrid"></div>
           <div class="water-cal__legend" id="waterCalLegend"></div>
           <div class="water-cal__day-detail" id="waterCalDayDetail"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══════════════════════════════════════════════════════════════════════
+         BOTTOM SHEETS — Progressive Disclosure Layers
+         ══════════════════════════════════════════════════════════════════════ -->
+
+    <!-- Balance Breakdown Sheet -->
+    <div class="bottom-sheet-overlay" id="balanceSheetOverlay" data-sheet="balance"></div>
+    <div class="bottom-sheet" id="balanceSheet" role="dialog" aria-label="Balance breakdown" aria-modal="true">
+      <div class="bottom-sheet__handle"></div>
+      <div class="bottom-sheet__header">
+        <h3 class="bottom-sheet__title">Balance Breakdown</h3>
+        <button type="button" class="bottom-sheet__close" data-action="close-sheet" aria-label="Close">×</button>
+      </div>
+      <div class="bottom-sheet__body" id="balanceSheetBody">
+        <!-- Populated by JS: opening, income, spent, per-account rows -->
+      </div>
+    </div>
+
+    <!-- Accounts Detail Sheet -->
+    <div class="bottom-sheet-overlay" id="accountsSheetOverlay" data-sheet="accounts"></div>
+    <div class="bottom-sheet" id="accountsSheet" role="dialog" aria-label="Accounts detail" aria-modal="true">
+      <div class="bottom-sheet__handle"></div>
+      <div class="bottom-sheet__header">
+        <h3 class="bottom-sheet__title">Your Accounts</h3>
+        <button type="button" class="bottom-sheet__close" data-action="close-sheet" aria-label="Close">×</button>
+      </div>
+      <div class="bottom-sheet__body" id="accountsSheetBody">
+        <!-- Populated by JS: per-account balance rows -->
+      </div>
+    </div>
+
+    <!-- Widget Customization Sheet -->
+    <div class="bottom-sheet-overlay" id="widgetSheetOverlay" data-sheet="widgets"></div>
+    <div class="bottom-sheet" id="widgetSheet" role="dialog" aria-label="Customize widgets" aria-modal="true">
+      <div class="bottom-sheet__handle"></div>
+      <div class="bottom-sheet__header">
+        <h3 class="bottom-sheet__title">Customize Dashboard</h3>
+        <button type="button" class="bottom-sheet__close" data-action="close-sheet" aria-label="Close">×</button>
+      </div>
+      <div class="bottom-sheet__body">
+        <!-- Presets -->
+        <div class="widget-presets" id="widgetPresets">
+          <button type="button" class="widget-preset-btn" data-preset="minimal">
+            <span class="widget-preset-btn__icon">⚡</span>
+            <span class="widget-preset-btn__label">Minimal</span>
+            <span class="widget-preset-btn__desc">Essential widgets only</span>
+          </button>
+          <button type="button" class="widget-preset-btn widget-preset-btn--active" data-preset="balanced">
+            <span class="widget-preset-btn__icon">⚖️</span>
+            <span class="widget-preset-btn__label">Balanced</span>
+            <span class="widget-preset-btn__desc">All key widgets</span>
+          </button>
+          <button type="button" class="widget-preset-btn" data-preset="custom">
+            <span class="widget-preset-btn__icon">🎨</span>
+            <span class="widget-preset-btn__label">Custom</span>
+            <span class="widget-preset-btn__desc">Pick your own</span>
+          </button>
+        </div>
+        <!-- Toggle List (shown when Custom preset selected) -->
+        <div class="widget-toggle-list" id="widgetToggleList">
+          <div class="widget-toggle-item" data-toggle-widget="insights">
+            <span class="widget-toggle-item__icon">💡</span>
+            <div class="widget-toggle-item__info">
+              <div class="widget-toggle-item__name">Smart Insights</div>
+              <div class="widget-toggle-item__desc">AI-powered spending tips</div>
+            </div>
+            <label class="widget-toggle-switch"><input type="checkbox" checked data-widget-toggle="insights"><span class="widget-toggle-switch__track"></span></label>
+          </div>
+          <div class="widget-toggle-item" data-toggle-widget="accounts">
+            <span class="widget-toggle-item__icon">🏦</span>
+            <div class="widget-toggle-item__info">
+              <div class="widget-toggle-item__name">Accounts</div>
+              <div class="widget-toggle-item__desc">Account balances overview</div>
+            </div>
+            <label class="widget-toggle-switch"><input type="checkbox" checked data-widget-toggle="accounts"><span class="widget-toggle-switch__track"></span></label>
+          </div>
+          <div class="widget-toggle-item" data-toggle-widget="quick-stats">
+            <span class="widget-toggle-item__icon">📊</span>
+            <div class="widget-toggle-item__info">
+              <div class="widget-toggle-item__name">Quick Stats</div>
+              <div class="widget-toggle-item__desc">Today, month, avg, savings</div>
+            </div>
+            <label class="widget-toggle-switch"><input type="checkbox" checked data-widget-toggle="quick-stats"><span class="widget-toggle-switch__track"></span></label>
+          </div>
+          <div class="widget-toggle-item" data-toggle-widget="category-breakdown">
+            <span class="widget-toggle-item__icon">🥧</span>
+            <div class="widget-toggle-item__info">
+              <div class="widget-toggle-item__name">Category Breakdown</div>
+              <div class="widget-toggle-item__desc">Spending by category link</div>
+            </div>
+            <label class="widget-toggle-switch"><input type="checkbox" checked data-widget-toggle="category-breakdown"><span class="widget-toggle-switch__track"></span></label>
+          </div>
+          <div class="widget-toggle-item" data-toggle-widget="budget">
+            <span class="widget-toggle-item__icon">💰</span>
+            <div class="widget-toggle-item__info">
+              <div class="widget-toggle-item__name">Budget vs Spent</div>
+              <div class="widget-toggle-item__desc">Budget tracking & progress</div>
+            </div>
+            <label class="widget-toggle-switch"><input type="checkbox" checked data-widget-toggle="budget"><span class="widget-toggle-switch__track"></span></label>
+          </div>
+          <div class="widget-toggle-item" data-toggle-widget="recurring">
+            <span class="widget-toggle-item__icon">🔄</span>
+            <div class="widget-toggle-item__info">
+              <div class="widget-toggle-item__name">Recurring</div>
+              <div class="widget-toggle-item__desc">Recurring transactions</div>
+            </div>
+            <label class="widget-toggle-switch"><input type="checkbox" checked data-widget-toggle="recurring"><span class="widget-toggle-switch__track"></span></label>
+          </div>
+          <div class="widget-toggle-item" data-toggle-widget="water-rotation">
+            <span class="widget-toggle-item__icon">🚰</span>
+            <div class="widget-toggle-item__info">
+              <div class="widget-toggle-item__name">Thanneer Murai</div>
+              <div class="widget-toggle-item__desc">Water turn reminders</div>
+            </div>
+            <label class="widget-toggle-switch"><input type="checkbox" checked data-widget-toggle="water-rotation"><span class="widget-toggle-switch__track"></span></label>
+          </div>
+          <div class="widget-toggle-item" data-toggle-widget="weekly-recap">
+            <span class="widget-toggle-item__icon">📅</span>
+            <div class="widget-toggle-item__info">
+              <div class="widget-toggle-item__name">Weekly Recap</div>
+              <div class="widget-toggle-item__desc">Week-at-a-glance summary</div>
+            </div>
+            <label class="widget-toggle-switch"><input type="checkbox" checked data-widget-toggle="weekly-recap"><span class="widget-toggle-switch__track"></span></label>
+          </div>
+          <div class="widget-toggle-item" data-toggle-widget="monthly-recap">
+            <span class="widget-toggle-item__icon">📆</span>
+            <div class="widget-toggle-item__info">
+              <div class="widget-toggle-item__name">Monthly Recap</div>
+              <div class="widget-toggle-item__desc">Month-end review summary</div>
+            </div>
+            <label class="widget-toggle-switch"><input type="checkbox" checked data-widget-toggle="monthly-recap"><span class="widget-toggle-switch__track"></span></label>
+          </div>
+          <div class="widget-toggle-item" data-toggle-widget="recent-txns">
+            <span class="widget-toggle-item__icon">🕐</span>
+            <div class="widget-toggle-item__info">
+              <div class="widget-toggle-item__name">Recent Transactions</div>
+              <div class="widget-toggle-item__desc">Latest transaction preview</div>
+            </div>
+            <label class="widget-toggle-switch"><input type="checkbox" checked data-widget-toggle="recent-txns"><span class="widget-toggle-switch__track"></span></label>
+          </div>
         </div>
       </div>
     </div>

@@ -575,6 +575,21 @@ let insightInterval = null;
 let historyPageSize = 30;
 let historyDisplayCount = 30;
 
+// ── Widget Customization & Bottom Sheet State ─────────────────────────────
+let _lastBalanceData = null;  // cached for bottom sheet
+const _ALL_WIDGET_KEYS = [
+  "balance", "insights", "accounts", "quick-stats", "category-breakdown",
+  "budget", "recurring", "water-rotation", "weekly-recap", "monthly-recap", "recent-txns",
+];
+const _DEFAULT_ALL_ON = Object.fromEntries(_ALL_WIDGET_KEYS.map((k) => [k, true]));
+const WIDGET_PRESETS = {
+  minimal: { ..._DEFAULT_ALL_ON, insights: false, accounts: false, "category-breakdown": false, "monthly-recap": false, "recent-txns": false },
+  balanced: { ..._DEFAULT_ALL_ON },
+  custom:  null, // user-defined — stored separately
+};
+let _activeWidgetPreset = "balanced";
+let _customWidgetConfig = { ..._DEFAULT_ALL_ON };
+
 // ── Utility Functions ───────────────────────────────────────────────────────
 function localDateKey(date = new Date()) {
   const year = date.getFullYear();
@@ -898,8 +913,11 @@ function applyUserName() {
   const dashboardGreetingSub = document.querySelector("#dashboardGreetingSub");
   const nameInput = document.querySelector("#displayNameInput");
 
-  // Use Tanglish-aware positivity greeting
-  const positiveGreet = getPositiveGreeting(userName);
+  // Always display a name — fallback to email first part if no userName set
+  const displayName = userName || (currentUser?.email ? currentUser.email.split("@")[0] : "");
+
+  // Use Tanglish-aware positivity greeting with the display name
+  const positiveGreet = getPositiveGreeting(displayName);
   const greeting = getTimeGreeting(); // fallback for topbar
 
   const greetingEl = document.querySelector("#dashboardGreeting");
@@ -918,12 +936,11 @@ function applyUserName() {
           : "dashboard-greeting--evening"
     );
   }
-
-  if (userName) {
+  if (displayName) {
     if (topbarGreeting) topbarGreeting.textContent = greeting;
-    if (topbarUsername) topbarUsername.textContent = userName;
-    if (dashboardHello) dashboardHello.textContent = positiveGreet.fullGreeting;
-    if (dashboardAvatar) dashboardAvatar.textContent = userName.charAt(0).toUpperCase();
+    if (topbarUsername) topbarUsername.textContent = displayName;
+    if (dashboardHello) dashboardHello.textContent = positiveGreet.fullGreeting || `${positiveGreet.text}, ${displayName}! ${positiveGreet.emoji}`;
+    if (dashboardAvatar) dashboardAvatar.textContent = displayName.charAt(0).toUpperCase();
   } else {
     if (topbarGreeting) topbarGreeting.textContent = "My Expenses";
     if (topbarUsername) topbarUsername.textContent = "";
@@ -974,10 +991,18 @@ function renderStreakBadge() {
 }
 
 function renderDailyQuote() {
+  // Show quote in balance hero card motivation line
+  const heroMotiv = document.getElementById("heroMotivation");
+  if (heroMotiv) {
+    const { quote } = getDailyQuote();
+    heroMotiv.textContent = `"${quote}"`;
+  }
+  // Legacy: also fill old location if it exists
   const quoteEl = document.getElementById("dailyQuoteText");
-  if (!quoteEl) return;
-  const { quote } = getDailyQuote();
-  quoteEl.textContent = quote;
+  if (quoteEl) {
+    const { quote } = getDailyQuote();
+    quoteEl.textContent = quote;
+  }
 }
 
 function getTimeGreeting() {
@@ -1173,9 +1198,14 @@ function initInsightsSubtabs() {
         t.classList.toggle("active", t.dataset.insightsTab === key);
         t.setAttribute("aria-selected", String(t.dataset.insightsTab === key));
       });
-      panels.forEach((p) => {
-        p.classList.toggle("active", p.dataset.insightsPanel === key);
-      });
+      // Remove active from all panels first, then force reflow before
+      // adding active to the target — this restarts the CSS animation
+      panels.forEach((p) => p.classList.remove("active"));
+      const targetPanel = [...panels].find((p) => p.dataset.insightsPanel === key);
+      if (targetPanel) {
+        void targetPanel.offsetHeight; // force reflow to restart animation
+        targetPanel.classList.add("active");
+      }
 
       updateSubtabIndicator(btn);
       renderInsightsForTab(key);
@@ -1725,6 +1755,9 @@ function renderSummary() {
     }
   }
 
+  // Cache balance data for bottom sheet progressive disclosure
+  _lastBalanceData = { openingBalance, heroIncome, heroSpent, available, perAccountOpenings };
+
   // Dashboard accounts summary card
   const dashAccTitle = document.getElementById("dashAccountsTitle");
   const dashAccSub = document.getElementById("dashAccountsSub");
@@ -1742,6 +1775,269 @@ function renderSummary() {
   }
 }
 
+// ══════════════════════════════════════════════════════════════════════════════
+//  BOTTOM SHEET SYSTEM — Progressive Disclosure
+// ══════════════════════════════════════════════════════════════════════════════
+
+function openBottomSheet(sheetId) {
+  const sheet = document.getElementById(sheetId);
+  const overlay = document.getElementById(sheetId.replace("Sheet", "SheetOverlay"));
+  if (!sheet || !overlay) return;
+
+  overlay.classList.add("bottom-sheet-overlay--active");
+  sheet.classList.add("bottom-sheet--active");
+  document.body.style.overflow = "hidden";
+
+  // Close on overlay tap
+  const closeHandler = () => closeBottomSheet(sheetId);
+  overlay._closeHandler = closeHandler;
+  overlay.addEventListener("click", closeHandler);
+
+  // Close on Escape key
+  const escHandler = (e) => { if (e.key === "Escape") closeBottomSheet(sheetId); };
+  sheet._escHandler = escHandler;
+  document.addEventListener("keydown", escHandler);
+}
+
+function closeBottomSheet(sheetId) {
+  const sheet = document.getElementById(sheetId);
+  const overlay = document.getElementById(sheetId.replace("Sheet", "SheetOverlay"));
+  if (!sheet || !overlay) return;
+
+  sheet.classList.remove("bottom-sheet--active");
+  overlay.classList.remove("bottom-sheet-overlay--active");
+  document.body.style.overflow = "";
+
+  if (overlay._closeHandler) {
+    overlay.removeEventListener("click", overlay._closeHandler);
+    overlay._closeHandler = null;
+  }
+  if (sheet._escHandler) {
+    document.removeEventListener("keydown", sheet._escHandler);
+    sheet._escHandler = null;
+  }
+}
+
+// Close buttons inside sheets
+document.querySelectorAll('[data-action="close-sheet"]').forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const sheet = btn.closest(".bottom-sheet");
+    if (sheet) closeBottomSheet(sheet.id);
+  });
+});
+
+// ── Balance Breakdown Sheet ─────────────────────────────────────────────────
+function populateBalanceSheet() {
+  const body = document.getElementById("balanceSheetBody");
+  if (!body || !_lastBalanceData) return;
+
+  const { openingBalance, heroIncome, heroSpent, available, perAccountOpenings } = _lastBalanceData;
+  const rows = [];
+
+  // Opening balance row
+  rows.push(`
+    <div class="balance-breakdown__row">
+      <div class="balance-breakdown__label">
+        <div class="balance-breakdown__icon balance-breakdown__icon--opening">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+        </div>
+        <div>
+          <div class="balance-breakdown__name">Opening Balance</div>
+          <div class="balance-breakdown__sub">${perAccountOpenings.map(p => `${escapeHtml(p.acc.name)}: ${formatMoney(p.opening)}`).join(" · ")}</div>
+        </div>
+      </div>
+      <div class="balance-breakdown__value">${formatMoney(openingBalance)}</div>
+    </div>
+  `);
+
+  // Income row
+  rows.push(`
+    <div class="balance-breakdown__row">
+      <div class="balance-breakdown__label">
+        <div class="balance-breakdown__icon balance-breakdown__icon--income">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+        </div>
+        <div>
+          <div class="balance-breakdown__name">Income</div>
+          <div class="balance-breakdown__sub">Effective carry-forward + this month</div>
+        </div>
+      </div>
+      <div class="balance-breakdown__value" style="color: var(--color-success)">${formatMoney(heroIncome)}</div>
+    </div>
+  `);
+
+  // Spent row
+  rows.push(`
+    <div class="balance-breakdown__row">
+      <div class="balance-breakdown__label">
+        <div class="balance-breakdown__icon balance-breakdown__icon--spent">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>
+        </div>
+        <div>
+          <div class="balance-breakdown__name">Spent</div>
+          <div class="balance-breakdown__sub">Total debits this month</div>
+        </div>
+      </div>
+      <div class="balance-breakdown__value" style="color: var(--color-danger)">${formatMoney(heroSpent)}</div>
+    </div>
+  `);
+
+  // Total row
+  rows.push(`
+    <div class="balance-breakdown__total">
+      <span class="balance-breakdown__total-label">Available Balance</span>
+      <span class="balance-breakdown__total-value">${formatMoney(available)}</span>
+    </div>
+  `);
+
+  body.innerHTML = rows.join("");
+}
+
+// Open balance sheet handler
+document.querySelectorAll('[data-action="open-balance-sheet"]').forEach((btn) => {
+  btn.addEventListener("click", () => {
+    populateBalanceSheet();
+    openBottomSheet("balanceSheet");
+  });
+});
+
+// ── Accounts Detail Sheet ───────────────────────────────────────────────────
+function populateAccountsSheet() {
+  const body = document.getElementById("accountsSheetBody");
+  if (!body) return;
+
+  const active = cachedAccounts.filter((a) => !a.archived);
+  if (active.length === 0) {
+    body.innerHTML = `<p style="text-align:center;color:var(--text-muted);padding:20px 0">No accounts yet. Add one from the Accounts tab.</p>`;
+    return;
+  }
+
+  const accountIcons = { bank: "🏦", cash: "💵", wallet: "👛", card: "💳", upi: "📱", savings: "🐷" };
+  const rows = active.map((acc) => {
+    const bal = getAccountBalance(acc.id);
+    const icon = accountIcons[acc.type?.toLowerCase?.()] || "🏦";
+    return `
+      <div class="accounts-detail__item">
+        <div class="accounts-detail__icon">${icon}</div>
+        <div class="accounts-detail__info">
+          <div class="accounts-detail__name">${escapeHtml(acc.name)}</div>
+          <div class="accounts-detail__type">${acc.type || "Account"}</div>
+        </div>
+        <div class="accounts-detail__balance" style="color: ${bal < 0 ? "var(--color-danger)" : "var(--text-primary)"}">${formatMoney(bal)}</div>
+      </div>
+    `;
+  });
+
+  const total = active.reduce((s, a) => s + getAccountBalance(a.id), 0);
+  rows.push(`
+    <div class="balance-breakdown__total" style="margin-top: 8px">
+      <span class="balance-breakdown__total-label">Total</span>
+      <span class="balance-breakdown__total-value">${formatMoney(total)}</span>
+    </div>
+  `);
+
+  body.innerHTML = rows.join("");
+}
+
+// Open accounts sheet handler
+document.querySelectorAll('[data-action="open-accounts-sheet"]').forEach((btn) => {
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    populateAccountsSheet();
+    openBottomSheet("accountsSheet");
+  });
+});
+
+// ══════════════════════════════════════════════════════════════════════════════
+//  WIDGET CUSTOMIZATION SYSTEM
+// ══════════════════════════════════════════════════════════════════════════════
+
+function applyWidgetConfig(config) {
+  document.querySelectorAll("[data-widget]").forEach((el) => {
+    const key = el.getAttribute("data-widget");
+    if (key === "balance") return; // balance always visible
+    if (config[key] === false) {
+      el.classList.add("dash-widget--hidden");
+    } else {
+      el.classList.remove("dash-widget--hidden");
+    }
+  });
+}
+
+function getActiveWidgetConfig() {
+  if (_activeWidgetPreset === "custom") return _customWidgetConfig;
+  return WIDGET_PRESETS[_activeWidgetPreset] || WIDGET_PRESETS.balanced;
+}
+
+async function loadWidgetPreferences() {
+  try {
+    const saved = await getSetting("widgetPreset");
+    if (saved) {
+      _activeWidgetPreset = saved.preset || "balanced";
+      _customWidgetConfig = { ..._DEFAULT_ALL_ON, ...saved.custom };
+    }
+    applyWidgetConfig(getActiveWidgetConfig());
+  } catch { /* use defaults */ }
+}
+
+async function saveWidgetPreferences() {
+  try {
+    await putSetting("widgetPreset", {
+      preset: _activeWidgetPreset,
+      custom: _customWidgetConfig,
+    });
+  } catch { /* ignore */ }
+}
+
+function updateWidgetSheetUI() {
+  // Update preset buttons
+  document.querySelectorAll("[data-preset]").forEach((btn) => {
+    btn.classList.toggle("widget-preset-btn--active", btn.dataset.preset === _activeWidgetPreset);
+  });
+
+  // Show/hide toggle list (only for custom)
+  const toggleList = document.getElementById("widgetToggleList");
+  if (toggleList) {
+    toggleList.style.display = _activeWidgetPreset === "custom" ? "" : "none";
+  }
+
+  // Update toggle switches
+  const config = getActiveWidgetConfig();
+  document.querySelectorAll("[data-widget-toggle]").forEach((input) => {
+    const key = input.dataset.widgetToggle;
+    input.checked = config[key] !== false;
+    input.disabled = _activeWidgetPreset !== "custom";
+  });
+}
+
+// Open widget sheet handler
+document.querySelectorAll('[data-action="open-widget-sheet"]').forEach((btn) => {
+  btn.addEventListener("click", () => {
+    updateWidgetSheetUI();
+    openBottomSheet("widgetSheet");
+  });
+});
+
+// Preset selection
+document.getElementById("widgetPresets")?.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-preset]");
+  if (!btn) return;
+  _activeWidgetPreset = btn.dataset.preset;
+  applyWidgetConfig(getActiveWidgetConfig());
+  updateWidgetSheetUI();
+  saveWidgetPreferences();
+});
+
+// Custom toggle switches
+document.getElementById("widgetToggleList")?.addEventListener("change", (e) => {
+  const input = e.target.closest("[data-widget-toggle]");
+  if (!input) return;
+  const key = input.dataset.widgetToggle;
+  _customWidgetConfig[key] = input.checked;
+  applyWidgetConfig(_customWidgetConfig);
+  saveWidgetPreferences();
+});
+
 // ── Motivation Card ─────────────────────────────────────────────────────────
 function getMotivation(visible, monthExpense, monthIncome, avgDaily) {
   const today = localDateKey();
@@ -1757,7 +2053,7 @@ function getMotivation(visible, monthExpense, monthIncome, avgDaily) {
   while (allDays.has(localDateKey(d))) { streak++; d.setDate(d.getDate() - 1); }
 
   if (visible.length < 5) {
-    return { emoji: "\u{1F331}", text: "Track your first week", sub: "Insights unlock after 7 days of data" };
+    return { emoji: "🌱", text: "Welcome! Start tracking", sub: "7 days of data-kku aprom insights varum" };
   }
 
   const daysSinceLastEntry = (() => {
@@ -1768,7 +2064,7 @@ function getMotivation(visible, monthExpense, monthIncome, avgDaily) {
     return Math.round(diff);
   })();
   if (daysSinceLastEntry >= 3) {
-    return { emoji: "\u{1F44B}", text: "Welcome back!", sub: "Your accounts are up to date" };
+    return { emoji: "👋", text: "Welcome back!", sub: "Un accounts ready-a irukku" };
   }
 
   if (dayOfMonth === 1) {
@@ -1780,34 +2076,34 @@ function getMotivation(visible, monthExpense, monthIncome, avgDaily) {
       .reduce((s, e) => s + (Number(e.amount) || 0), 0);
     const saved = lastMonthCredits - lastMonthDebits;
     if (saved > 0) {
-      return { emoji: "\u{1F389}", text: "New month, fresh start!", sub: `You saved ${formatMoney(saved)} last month` };
+      return { emoji: "🎉", text: "Pudhu maasam!", sub: `Last month ${formatMoney(saved)} save panniteenga!` };
     }
-    return { emoji: "\u{2728}", text: "New month, new goals!", sub: "Start strong this month" };
+    return { emoji: "✨", text: "Pudhu maasam, pudhu start!", sub: "Intha maasam nalla irukkum" };
   }
 
   const recentCredit = visible.find(
     (e) => normalizeType(e.type) === "credit" && e.dateKey === today && Number(e.amount) > 5000
   );
   if (recentCredit) {
-    return { emoji: "\u{1F4B0}", text: "Income received!", sub: `${formatMoney(recentCredit.amount)} credited — plan your month` };
+    return { emoji: "💰", text: "Income vandhuruchu!", sub: `${formatMoney(recentCredit.amount)} credited` };
   }
 
   if (streak >= 3) {
-    return { emoji: "\u{1F525}", text: `${streak}-day streak!`, sub: "Consistent tracking builds better habits" };
+    return { emoji: "🔥", text: `${streak}-day streak!`, sub: "Consistent-a track pannureenga — super!" };
   }
 
   const todayDebits = visible.filter((e) => normalizeType(e.type) === "debit" && e.dateKey === today);
   if (todayDebits.length === 0 && hour >= 18) {
-    return { emoji: "\u{1F9D8}", text: "No-spend day so far", sub: avgDaily > 0 ? `That’s ${formatMoney(avgDaily)} saved!` : "Great restraint!" };
+    return { emoji: "🧘", text: "Innikku zero spend!", sub: avgDaily > 0 ? `${formatMoney(avgDaily)} save aagiruchu!` : "Nalla discipline!" };
   }
 
   if (dayOfMonth >= 15 && monthIncome > 0) {
     const rate = Math.round(((monthIncome - monthExpense) / monthIncome) * 100);
     if (rate >= 40) {
-      return { emoji: "\u{1F3AF}", text: `${rate}% savings rate`, sub: "Excellent financial discipline!" };
+      return { emoji: "🎯", text: `${rate}% savings rate!`, sub: "Semma discipline — keep it up!" };
     }
     if (rate >= 20) {
-      return { emoji: "\u{1F4AA}", text: `${rate}% saved this month`, sub: "You’re building a strong habit" };
+      return { emoji: "💪", text: `${rate}% saved this month`, sub: "Nalla pogudhu!" };
     }
   }
 
@@ -1818,16 +2114,16 @@ function getMotivation(visible, monthExpense, monthIncome, avgDaily) {
     const projected = (monthExpense / dayOfMonth) * 30;
     if (projected < prevMonthDebits * 0.9) {
       const pctLess = Math.round((1 - projected / prevMonthDebits) * 100);
-      return { emoji: "\u{1F4C9}", text: `On track to spend ${pctLess}% less`, sub: "Great control compared to last month" };
+      return { emoji: "📉", text: `${pctLess}% less than last month!`, sub: "Nalla control panniteenga!" };
     }
   }
 
   const txCount = visible.filter((e) => String(e.dateKey).startsWith(month)).length;
   if (txCount > 0) {
-    return { emoji: "\u{1F4DD}", text: `${txCount} entries this month`, sub: "Every entry gives you clearer insights" };
+    return { emoji: "📝", text: `${txCount} entries this month`, sub: "Track panra every entry un-ku help pannudhu" };
   }
 
-  return { emoji: "\u{1F4A1}", text: "Track today’s spending", sub: "Small steps lead to big savings" };
+  return { emoji: "💡", text: "Innikku track pannunga", sub: "Oru entry-la start pannunga!" };
 }
 
 function getAllInsights(visible, monthExpense, monthIncome, avgDaily) {
@@ -1846,9 +2142,9 @@ function getAllInsights(visible, monthExpense, monthIncome, avgDaily) {
   if (prevMonthDebits > 0 && monthExpense > 0) {
     const pctChange = Math.round(((monthExpense - prevMonthDebits) / prevMonthDebits) * 100);
     if (pctChange < 0) {
-      insights.push({ emoji: "\u{1F4C9}", text: `You spent ${Math.abs(pctChange)}% less than last month`, sub: `Last month: ${formatMoney(prevMonthDebits)} vs this month: ${formatMoney(monthExpense)}` });
-    } else if (pctChange > 0) {
-      insights.push({ emoji: "\u{1F4C8}", text: `You spent ${pctChange}% more than last month`, sub: `Last month: ${formatMoney(prevMonthDebits)} vs this month: ${formatMoney(monthExpense)}` });
+      insights.push({ emoji: "📉", text: `${Math.abs(pctChange)}% less than last month!`, sub: `Last month ${formatMoney(prevMonthDebits)} → this month ${formatMoney(monthExpense)}` });
+    } else if (pctChange > 10) {
+      insights.push({ emoji: "📈", text: `${pctChange}% more than last month`, sub: `Last month ${formatMoney(prevMonthDebits)} → this month ${formatMoney(monthExpense)}` });
     }
   }
 
@@ -1862,7 +2158,7 @@ function getAllInsights(visible, monthExpense, monthIncome, avgDaily) {
     });
     const topCat = Object.entries(catTotals).sort((a, b) => b[1] - a[1])[0];
     if (topCat) {
-      insights.push({ emoji: "\u{1F3F7}️", text: `Top category: ${escapeHtml(topCat[0])}`, sub: `${formatMoney(topCat[1])} spent this month` });
+      insights.push({ emoji: "🏷️", text: `Most spent: ${escapeHtml(topCat[0])}`, sub: `${formatMoney(topCat[1])} this month` });
     }
   }
 
@@ -1871,9 +2167,9 @@ function getAllInsights(visible, monthExpense, monthIncome, avgDaily) {
     const totalBudget = cachedBudgets.reduce((s, b) => s + (Number(b.amount) || 0), 0);
     const remaining = totalBudget - monthExpense;
     if (remaining > 0) {
-      insights.push({ emoji: "\u{1F4B3}", text: `${formatMoney(remaining)} remaining in budget`, sub: `${formatMoney(monthExpense)} of ${formatMoney(totalBudget)} used` });
+      insights.push({ emoji: "💳", text: `Budget-la ${formatMoney(remaining)} irukku`, sub: `${formatMoney(totalBudget)}-la ${formatMoney(monthExpense)} used` });
     } else if (remaining < 0) {
-      insights.push({ emoji: "⚠️", text: `Over budget by ${formatMoney(Math.abs(remaining))}`, sub: `Budget: ${formatMoney(totalBudget)} — Spent: ${formatMoney(monthExpense)}` });
+      insights.push({ emoji: "⚠️", text: `Budget ${formatMoney(Math.abs(remaining))} over!`, sub: `Budget ${formatMoney(totalBudget)} — Spent ${formatMoney(monthExpense)}` });
     }
   }
 
@@ -1890,14 +2186,14 @@ function getAllInsights(visible, monthExpense, monthIncome, avgDaily) {
     if (noSpendStreak > 365) break;
   }
   if (noSpendStreak > 0 && noSpendStreak <= 365) {
-    insights.push({ emoji: "\u{1F9D8}", text: `${noSpendStreak}-day no-spend streak`, sub: "Every zero-spend day boosts your savings" });
+    insights.push({ emoji: "🧘", text: `${noSpendStreak} days zero spend!`, sub: "Nalla discipline — savings grow aagiruchu!" });
   }
 
   // 6. Savings rate
   if (monthIncome > 0 && dayOfMonth >= 5) {
     const savingsRate = Math.round(((monthIncome - monthExpense) / monthIncome) * 100);
     if (savingsRate > 0) {
-      insights.push({ emoji: "\u{1F4B0}", text: `${savingsRate}% of income saved this month`, sub: `Saved ${formatMoney(monthIncome - monthExpense)} so far` });
+      insights.push({ emoji: "💰", text: `${savingsRate}% income save panniteenga!`, sub: `${formatMoney(monthIncome - monthExpense)} saved so far` });
     }
   }
 
@@ -1929,40 +2225,40 @@ function getFeatureDiscoveryTips() {
   const expenses = cachedExpenses.filter((e) => !e.deleted);
   const totalEntries = expenses.length;
 
-  // Tip: Multi-line chat entry (if user has 5+ entries but always single-line)
+  // Tip: Multi-line chat entry
   if (totalEntries >= 5) {
     tips.push({
       emoji: "💡",
-      text: "Tip: Type multiple expenses at once",
-      sub: "Enter each on a new line in chat — they all save together!",
+      text: "Oru time-la multiple expenses add pannunga",
+      sub: "Chat-la each expense oru new line-la type pannunga — ellaam oru click-la save aagum!",
     });
   }
 
-  // Tip: Budget setup (if no budgets set and user has 10+ entries)
+  // Tip: Budget setup
   if ((!cachedBudgets || cachedBudgets.length === 0) && totalEntries >= 10) {
     tips.push({
       emoji: "🎯",
-      text: "Tip: Set monthly budgets",
-      sub: "Go to Budget tab → Set limits per category to track spending goals",
+      text: "Monthly budget set pannunga",
+      sub: "Category-wise limit set pannunga — over spend aagum-bodhu alert varum",
     });
   }
 
-  // Tip: Private entries (if user has never used isPrivate)
+  // Tip: Private entries
   const hasPrivate = expenses.some((e) => e.isPrivate);
   if (!hasPrivate && totalEntries >= 5) {
     tips.push({
       emoji: "🔒",
-      text: "Tip: Mark entries as private",
-      sub: "Add 'private' to your chat entry — it stays hidden until you unlock!",
+      text: "Private entries add pannunga",
+      sub: "Chat-la 'private' nu type pannunga — unlock pannaa-dhaan theriyum!",
     });
   }
 
-  // Tip: Recurring expenses (if no recurring set)
+  // Tip: Recurring expenses
   if ((!cachedRecurring || cachedRecurring.length === 0) && totalEntries >= 15) {
     tips.push({
       emoji: "🔄",
-      text: "Tip: Set up recurring expenses",
-      sub: "Auto-track rent, EMI, subscriptions — never forget a regular expense",
+      text: "Recurring expenses set pannunga",
+      sub: "Rent, EMI, subscriptions auto-a track aagum — marakkaadhu!",
     });
   }
 
@@ -1970,8 +2266,8 @@ function getFeatureDiscoveryTips() {
   if (cachedAccounts && cachedAccounts.length <= 1 && totalEntries >= 10) {
     tips.push({
       emoji: "🏦",
-      text: "Tip: Track multiple accounts",
-      sub: "Add bank, cash, UPI accounts — see balance for each separately",
+      text: "Multiple accounts add pannunga",
+      sub: "Bank, cash, UPI — separate-a balance paakalaam",
     });
   }
 
@@ -1980,23 +2276,23 @@ function getFeatureDiscoveryTips() {
   if (!hasNextMonth && totalEntries >= 20) {
     tips.push({
       emoji: "📅",
-      text: "Tip: 'Next month' income tagging",
-      sub: "Got salary late in the month? Tag it for next month's budget!",
+      text: "Next month income tag pannunga",
+      sub: "Month end-la salary vandha, next month-ku tag pannunga!",
     });
   }
 
-  // Tip: Dark mode (always nice to mention)
+  // Tip: Dark mode
   tips.push({
     emoji: "🌙",
-    text: "Tip: Try dark mode",
-    sub: "Tap the ☀️/🌙 icon in the top bar — easier on the eyes at night!",
+    text: "Dark mode try pannunga",
+    sub: "Top bar-la ☀️/🌙 icon tap pannunga — night-la easy-a paakkalaam!",
   });
 
   // Tip: Offline capability
   tips.push({
     emoji: "✈️",
-    text: "Tip: Works fully offline",
-    sub: "No internet? No problem — all entries sync when you're back online",
+    text: "Internet illama-yum velai seyyum",
+    sub: "Offline-la add pannunga — internet vandha-dhum sync aagum!",
   });
 
   return tips;
@@ -2109,36 +2405,33 @@ function renderMotivation() {
 
 // ── Weekly Recap Card ────────────────────────────────────────────────────────
 let _weeklyRecapConfettiFired = false;
-let _weeklyRecapDismissed = false;
+let _weeklyRecapOffset = 0; // 0 = current week, -1 = previous week
 
-function renderWeeklyRecap() {
+function renderWeeklyRecap(offset) {
   const card = document.getElementById("weeklyRecapCard");
   if (!card) return;
 
-  // Don't re-render if user dismissed this session
-  if (_weeklyRecapDismissed) {
-    card.classList.add("hidden");
-    return;
-  }
+  // Use passed offset or stored state
+  if (typeof offset === "number") _weeklyRecapOffset = offset;
+  const weekOffset = _weeklyRecapOffset;
 
   const expenses = cachedExpenses.filter((e) => !e.deleted);
-  const summary = getWeeklySummary(expenses);
+  const summary = getWeeklySummary(expenses, weekOffset);
+  const prevSummary = getWeeklySummary(expenses, weekOffset - 1);
+  const hasPrevWeek = prevSummary.show;
 
-  if (!summary.show) {
-    card.classList.add("hidden");
-    card.innerHTML = "";
-    return;
-  }
-
+  // Build header with nav + collapsed body
+  const hasData = summary.show;
   const {
-    weekSpent, weekIncome, entryCount, daysTracked, topCategory,
-    topCategoryAmount, avgDaily, perfectWeek, comparedToLastWeek,
-    weekLabel, encouragement, emoji,
+    weekSpent = 0, weekIncome = 0, entryCount = 0, daysTracked = 0,
+    topCategory, topCategoryAmount = 0, avgDaily = 0, perfectWeek = false,
+    comparedToLastWeek, weekLabel = "", encouragement = "", emoji = "📊",
+    isCurrentWeek = true,
   } = summary;
 
   // Build comparison badge
   let compBadge = "";
-  if (comparedToLastWeek !== null) {
+  if (hasData && comparedToLastWeek !== null) {
     const isDown = comparedToLastWeek < 0;
     const isUp = comparedToLastWeek > 0;
     const arrow = isDown ? "↓" : isUp ? "↑" : "→";
@@ -2154,99 +2447,150 @@ function renderWeeklyRecap() {
   };
   const topCatEmoji = catEmojis[topCategory] || "📋";
 
-  // Days tracked progress dots
-  const dayLabels = ["M", "T", "W", "T", "F", "S", "S"];
+  // Days tracked progress dots — compute for the target week (Sun–Sat)
+  const dayLabels = ["S", "M", "T", "W", "T", "F", "S"];
   const now = new Date();
-  const isMonday = now.getDay() === 1;
-  const refDate = new Date(now);
-  if (isMonday) refDate.setDate(refDate.getDate() - 1);
-  const mondayOffset = refDate.getDay() === 0 ? 6 : refDate.getDay() - 1;
-  const weekStart = new Date(refDate);
-  weekStart.setDate(weekStart.getDate() - mondayOffset);
-  weekStart.setHours(0, 0, 0, 0);
+  const today = new Date(now); today.setHours(0, 0, 0, 0);
+  const dayOfWeek = today.getDay(); // 0=Sun, 6=Sat
+  const currentSunday = new Date(today);
+  currentSunday.setDate(today.getDate() - dayOfWeek);
+  const targetSunday = new Date(currentSunday);
+  targetSunday.setDate(targetSunday.getDate() + weekOffset * 7);
 
-  // Collect which days had entries
   const activeDays = new Set(expenses.map((e) => e.dateKey));
   const dayDots = dayLabels.map((label, i) => {
-    const d = new Date(weekStart);
+    const d = new Date(targetSunday);
     d.setDate(d.getDate() + i);
     const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     const tracked = activeDays.has(key);
-    return `<span class="weekly-recap__day${tracked ? " weekly-recap__day--active" : ""}" title="${tracked ? "Tracked" : "No entries"}">${label}</span>`;
+    const isFuture = d > now;
+    const cls = tracked ? " weekly-recap__day--active" : isFuture ? " weekly-recap__day--future" : "";
+    return `<span class="weekly-recap__day${cls}" title="${tracked ? "Tracked" : isFuture ? "Upcoming" : "No entries"}">${label}</span>`;
   }).join("");
+
+  // Week label text
+  const periodLabel = isCurrentWeek ? "This Week" : "Previous Week";
+  const navLabel = escapeHtml(weekLabel);
+
+  // Build body content
+  let bodyContent = "";
+  if (hasData) {
+    bodyContent =
+      `<div class="weekly-recap__days">${dayDots}</div>` +
+      `<div class="weekly-recap__stats">` +
+        `<div class="weekly-recap__stat">` +
+          `<span class="weekly-recap__stat-label">Spent</span>` +
+          `<strong class="weekly-recap__stat-value weekly-recap__stat-value--spent">${formatMoney(weekSpent)}</strong>` +
+          compBadge +
+        `</div>` +
+        `<div class="weekly-recap__stat">` +
+          `<span class="weekly-recap__stat-label">Income</span>` +
+          `<strong class="weekly-recap__stat-value weekly-recap__stat-value--income">${formatMoney(weekIncome)}</strong>` +
+        `</div>` +
+        `<div class="weekly-recap__stat">` +
+          `<span class="weekly-recap__stat-label">Daily Avg</span>` +
+          `<strong class="weekly-recap__stat-value">${formatMoney(avgDaily)}</strong>` +
+        `</div>` +
+        `<div class="weekly-recap__stat">` +
+          `<span class="weekly-recap__stat-label">Entries</span>` +
+          `<strong class="weekly-recap__stat-value">${entryCount}</strong>` +
+        `</div>` +
+      `</div>` +
+      (topCategory
+        ? `<div class="weekly-recap__top-cat">` +
+            `<span>${topCatEmoji}</span>` +
+            `<span>Top: <strong>${escapeHtml(topCategory)}</strong> — ${formatMoney(topCategoryAmount)}</span>` +
+          `</div>`
+        : "") +
+      `<p class="weekly-recap__encouragement">${escapeHtml(encouragement)}</p>`;
+  } else {
+    bodyContent =
+      `<div class="weekly-recap__days">${dayDots}</div>` +
+      `<div class="weekly-recap__empty">` +
+        `<span class="weekly-recap__empty-icon">📝</span>` +
+        `<p>No expenses tracked ${isCurrentWeek ? "yet this week" : "for this week"}. ${isCurrentWeek ? "Start adding to see your recap!" : ""}</p>` +
+      `</div>`;
+  }
 
   card.innerHTML =
     `<div class="weekly-recap__header">` +
       `<span class="weekly-recap__emoji">${emoji}</span>` +
       `<div class="weekly-recap__title-group">` +
         `<strong class="weekly-recap__title">Week in Review</strong>` +
-        `<span class="weekly-recap__period">${escapeHtml(weekLabel)}</span>` +
+        `<span class="weekly-recap__period">${periodLabel} · ${navLabel}</span>` +
       `</div>` +
       (perfectWeek ? `<span class="weekly-recap__perfect" title="Perfect week!">🌟</span>` : "") +
-      `<button class="weekly-recap__dismiss" aria-label="Dismiss" title="Dismiss">` +
-        `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>` +
+      `<button class="weekly-recap__toggle" aria-label="Expand or collapse" title="Expand / Collapse">` +
+        `<svg class="weekly-recap__chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>` +
       `</button>` +
     `</div>` +
-
-    `<div class="weekly-recap__days">${dayDots}</div>` +
-
-    `<div class="weekly-recap__stats">` +
-      `<div class="weekly-recap__stat">` +
-        `<span class="weekly-recap__stat-label">Spent</span>` +
-        `<strong class="weekly-recap__stat-value weekly-recap__stat-value--spent">${formatMoney(weekSpent)}</strong>` +
-        compBadge +
+    `<div class="weekly-recap__body">` +
+      bodyContent +
+      `<div class="weekly-recap__nav">` +
+        `<button class="weekly-recap__nav-btn" data-dir="prev" ${!hasPrevWeek ? "disabled" : ""} aria-label="Previous week" title="Previous week">` +
+          `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="15 18 9 12 15 6"/></svg>` +
+          `<span>Prev</span>` +
+        `</button>` +
+        `<button class="weekly-recap__nav-btn" data-dir="current" ${isCurrentWeek ? "disabled" : ""} aria-label="Current week" title="Current week">` +
+          `<span>This Week</span>` +
+          `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="9 18 15 12 9 6"/></svg>` +
+        `</button>` +
       `</div>` +
-      `<div class="weekly-recap__stat">` +
-        `<span class="weekly-recap__stat-label">Income</span>` +
-        `<strong class="weekly-recap__stat-value weekly-recap__stat-value--income">${formatMoney(weekIncome)}</strong>` +
-      `</div>` +
-      `<div class="weekly-recap__stat">` +
-        `<span class="weekly-recap__stat-label">Daily Avg</span>` +
-        `<strong class="weekly-recap__stat-value">${formatMoney(avgDaily)}</strong>` +
-      `</div>` +
-      `<div class="weekly-recap__stat">` +
-        `<span class="weekly-recap__stat-label">Entries</span>` +
-        `<strong class="weekly-recap__stat-value">${entryCount}</strong>` +
-      `</div>` +
-    `</div>` +
-
-    (topCategory
-      ? `<div class="weekly-recap__top-cat">` +
-          `<span>${topCatEmoji}</span>` +
-          `<span>Top: <strong>${escapeHtml(topCategory)}</strong> — ${formatMoney(topCategoryAmount)}</span>` +
-        `</div>`
-      : "") +
-
-    `<p class="weekly-recap__encouragement">${escapeHtml(encouragement)}</p>`;
+    `</div>`;
 
   card.classList.remove("hidden");
 
-  // Fire confetti once per session for perfect weeks
-  if (perfectWeek && !_weeklyRecapConfettiFired) {
-    _weeklyRecapConfettiFired = true;
-    setTimeout(() => {
-      miniConfetti(card, 25);
-      haptic("success");
-    }, 600);
+  // Default collapsed — only expand if user has manually expanded it
+  if (!card.dataset.expanded) {
+    card.classList.add("weekly-recap--collapsed");
   }
 
-  // Dismiss handler — smooth collapse
-  const dismissBtn = card.querySelector(".weekly-recap__dismiss");
-  if (dismissBtn) {
-    dismissBtn.addEventListener("click", () => {
-      _weeklyRecapDismissed = true;
-      card.style.maxHeight = card.scrollHeight + "px";
-      card.style.overflow = "hidden";
-      card.style.transition = "max-height 0.35s ease, opacity 0.3s ease, margin 0.35s ease";
-      requestAnimationFrame(() => {
-        card.style.maxHeight = "0";
-        card.style.opacity = "0";
-        card.style.marginBottom = "0";
-        card.style.padding = "0 16px";
-      });
-      card.addEventListener("transitionend", () => card.classList.add("hidden"), { once: true });
-    }, { once: true });
+  // Fire confetti once per session for perfect weeks
+  if (hasData && perfectWeek && !_weeklyRecapConfettiFired && isCurrentWeek) {
+    _weeklyRecapConfettiFired = true;
+    // Only fire if card is expanded
+    if (card.dataset.expanded) {
+      setTimeout(() => {
+        miniConfetti(card, 25);
+        haptic("success");
+      }, 600);
+    }
   }
+
+  // Toggle collapse/expand
+  const toggleBtn = card.querySelector(".weekly-recap__toggle");
+  if (toggleBtn) {
+    toggleBtn.addEventListener("click", () => {
+      const isCollapsed = card.classList.contains("weekly-recap--collapsed");
+      card.classList.toggle("weekly-recap--collapsed");
+      if (isCollapsed) {
+        card.dataset.expanded = "1";
+        // Fire confetti if it was pending
+        if (hasData && perfectWeek && !_weeklyRecapConfettiFired && isCurrentWeek) {
+          _weeklyRecapConfettiFired = true;
+          setTimeout(() => {
+            miniConfetti(card, 25);
+            haptic("success");
+          }, 400);
+        }
+      } else {
+        delete card.dataset.expanded;
+      }
+    });
+  }
+
+  // Week navigation
+  card.querySelectorAll(".weekly-recap__nav-btn").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const dir = btn.dataset.dir;
+      if (dir === "prev") {
+        renderWeeklyRecap(_weeklyRecapOffset - 1);
+      } else if (dir === "current") {
+        renderWeeklyRecap(0);
+      }
+    }, { once: true });
+  });
 }
 
 // ── Monthly Recap Card ───────────────────────────────────────────────────────
@@ -6963,8 +7307,14 @@ function openAccountActivityModal(accountId) {
   openModal(el.accountActivityModal);
   renderAccountActivity(accountId);
 
-  const chatInput = document.querySelector("#chatInput");
-  if (chatInput) setTimeout(() => chatInput.focus(), 100);
+  // Scroll to latest message after modal transition completes (like WhatsApp)
+  setTimeout(() => {
+    if (el.accountActivityList) {
+      el.accountActivityList.scrollTop = el.accountActivityList.scrollHeight;
+    }
+    const chatInput = document.querySelector("#chatInput");
+    if (chatInput) chatInput.focus();
+  }, 150);
 }
 
 function renderAccountActivity(accountId) {
@@ -7088,7 +7438,40 @@ function renderAccountActivity(accountId) {
   }
 
   el.accountActivityList.innerHTML = html;
-  el.accountActivityList.scrollTop = el.accountActivityList.scrollHeight;
+  // Scroll to bottom (latest messages) like WhatsApp — use rAF to ensure
+  // DOM is fully laid out after innerHTML + modal transition
+  requestAnimationFrame(() => {
+    el.accountActivityList.scrollTop = el.accountActivityList.scrollHeight;
+  });
+}
+
+// ── Chat scroll-to-bottom button (WhatsApp style) ──────────────────────────
+const _chatScrollBtn = document.querySelector("#chatScrollBtn");
+
+function updateChatScrollBtn() {
+  if (!el.accountActivityList || !_chatScrollBtn) return;
+  const list = el.accountActivityList;
+  // Show button when user has scrolled up more than 300px from the bottom
+  const distFromBottom = list.scrollHeight - list.scrollTop - list.clientHeight;
+  if (distFromBottom > 300) {
+    _chatScrollBtn.classList.remove("hidden");
+  } else {
+    _chatScrollBtn.classList.add("hidden");
+  }
+}
+
+if (el.accountActivityList) {
+  el.accountActivityList.addEventListener("scroll", updateChatScrollBtn, { passive: true });
+}
+
+if (_chatScrollBtn) {
+  _chatScrollBtn.addEventListener("click", () => {
+    if (!el.accountActivityList) return;
+    el.accountActivityList.scrollTo({
+      top: el.accountActivityList.scrollHeight,
+      behavior: "smooth",
+    });
+  });
 }
 
 function updateChatTypeIndicator() {
@@ -7828,6 +8211,8 @@ function friendlyAuthError(code) {
 }
 
 async function handleSignIn() {
+  _authIsCreateMode = false;
+  passwordStrength.classList.add("hidden");
   if (!validateForm(false)) return;
   const email = el.emailInput.value.trim();
   const password = el.passwordInput.value;
@@ -7843,6 +8228,8 @@ async function handleSignIn() {
 }
 
 async function handleCreateAccount() {
+  _authIsCreateMode = true;
+  updatePasswordStrength(el.passwordInput.value);
   if (!validateForm(true)) return;
   const email = el.emailInput.value.trim();
   const password = el.passwordInput.value;
@@ -7863,11 +8250,19 @@ el.emailInput.addEventListener("blur", () => {
   showFieldError(emailError, el.emailInput, err);
 });
 
+// Track auth mode — password strength only shows during account creation
+let _authIsCreateMode = false;
+
 el.passwordInput.addEventListener("input", () => {
   const password = el.passwordInput.value;
-  updatePasswordStrength(password);
+  // Only show password strength meter during account creation, not sign-in
+  if (_authIsCreateMode) {
+    updatePasswordStrength(password);
+  } else {
+    passwordStrength.classList.add("hidden");
+  }
   if (passwordError.classList.contains("visible")) {
-    const err = validatePassword(password);
+    const err = validatePassword(password, _authIsCreateMode);
     showFieldError(passwordError, el.passwordInput, err);
   }
 });
@@ -8836,6 +9231,7 @@ async function attemptUnlock() {
     const success = await verifyWithBiometrics();
     if (success) {
       lockScreen.classList.add("hidden");
+      document.body.classList.remove("app-locked");
       lastUnlockTime = Date.now();
       biometricFailCount = 0;
       if (lockSignOutBtn) lockSignOutBtn.classList.add("hidden");
@@ -8867,6 +9263,7 @@ if (lockSignOutBtn)
     );
     if (confirmed) {
       lockScreen.classList.add("hidden");
+      document.body.classList.remove("app-locked");
       await disableAppLock();
       appLockEnabledCache = false;
       signOut(auth);
@@ -9240,10 +9637,12 @@ document
   .querySelectorAll('[data-action="view-insights"]')
   .forEach((btn) => btn.addEventListener("click", () => switchTab("insights")));
 
-// View accounts from dashboard summary card
+// View accounts from dashboard summary card (legacy fallback)
 document
   .querySelectorAll('[data-action="view-accounts"]')
   .forEach((btn) => btn.addEventListener("click", () => switchTab("accounts")));
+
+// Note: data-action="open-accounts-sheet" handled above in widget system
 
 // Export/Import
 if (el.exportCsvBtn) el.exportCsvBtn.addEventListener("click", exportCsv);
@@ -9842,6 +10241,7 @@ async function initialize() {
   await restoreLastSynced();
   if (el.txDate) el.txDate.value = localDateKey();
   await restoreLastTab();
+  await loadWidgetPreferences();
   await refreshUI();
 
   // Remove splash screen
@@ -9874,6 +10274,7 @@ async function initialize() {
         const ls = document.querySelector("#lockScreen");
         if (ls) {
           ls.classList.remove("hidden");
+          document.body.classList.add("app-locked");
           attemptUnlock();
         }
       }

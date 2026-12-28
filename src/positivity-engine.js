@@ -17,51 +17,51 @@
 
 const GREETINGS = {
   morning: [
-    { text: "Kalai Vanakkam", emoji: "☀️", sub: "Innikku oru nalla naal!" },
-    { text: "Good Morning", emoji: "🌅", sub: "Fresh start, fresh budget!" },
-    { text: "Rise & Shine", emoji: "🌤️", sub: "Nalla morning, nalla plan!" },
-    { text: "Suprabhatham", emoji: "🪷", sub: "Innikku smart-a manage pannunga!" },
-    { text: "Vanakkam", emoji: "🙏", sub: "Pudhusa oru naal, pudhusa oru thodakkam!" },
+    { text: "Kalai Vanakkam", emoji: "☀️", sub: "Pudhu naal, pudhu energy!" },
+    { text: "Good Morning", emoji: "🌅", sub: "Innikku oru nalla naal aarambam!" },
+    { text: "Rise & Shine", emoji: "🌤️", sub: "Nalla thittam, nalla thodakkam!" },
+    { text: "Suprabhatham", emoji: "🪷", sub: "Nalla naal, nalla vazhkai!" },
+    { text: "Vanakkam", emoji: "🙏", sub: "Innikku super-a irukka pogudu!" },
   ],
   afternoon: [
-    { text: "Nalla irukka", emoji: "🌤️", sub: "Budget-ku ulle irukka, super!" },
-    { text: "Good Afternoon", emoji: "☀️", sub: "Half day done, going strong!" },
-    { text: "Keep Going", emoji: "💪", sub: "Nee nalla track-la irukka!" },
-    { text: "Afternoon Vibes", emoji: "✌️", sub: "Spending under control — chill pannu!" },
+    { text: "Vanakkam", emoji: "🌤️", sub: "Nalla pogudhu innikku!" },
+    { text: "Good Afternoon", emoji: "☀️", sub: "Paadhi naal over — going strong!" },
+    { text: "Keep Going", emoji: "💪", sub: "Nee nalla pannitu irukka!" },
+    { text: "Hello", emoji: "✌️", sub: "Innikku nalla progress!" },
   ],
   evening: [
-    { text: "Maalai Vanakkam", emoji: "🌆", sub: "Nalla manage pannittu irukka!" },
-    { text: "Good Evening", emoji: "🌇", sub: "Innikku nalla day!" },
-    { text: "Almost Done", emoji: "🌙", sub: "Oru naal ore success!" },
-    { text: "Evening Star", emoji: "⭐", sub: "Innikku un expenses neat-a irukku!" },
+    { text: "Maalai Vanakkam", emoji: "🌆", sub: "Innikku nalla naal!" },
+    { text: "Good Evening", emoji: "🌇", sub: "Innikku super-a manage panniteenga!" },
+    { text: "Welcome Back", emoji: "🌙", sub: "Innikku oru nalla naal!" },
+    { text: "Evening Vanakkam", emoji: "⭐", sub: "Nalla velai mudinjiruchu!" },
   ],
   night: [
-    { text: "Good Night", emoji: "🌙", sub: "Innikku smart-a spend panneenga!" },
-    { text: "Rest Well", emoji: "✨", sub: "Naalaikku innum nalla manage pannalaam!" },
-    { text: "Sweet Dreams", emoji: "🌟", sub: "Innikku nalla day, naalaikku innum better!" },
-    { text: "Nalla Thoongu", emoji: "😴", sub: "Un budget safe-a irukku, tension-free sleep!" },
+    { text: "Good Night", emoji: "🌙", sub: "Nalla rest eduthukonga!" },
+    { text: "Rest Well", emoji: "✨", sub: "Naalaikku innum nalla irukum!" },
+    { text: "Sweet Dreams", emoji: "🌟", sub: "Innikku nalla naal, naalaikku innum better!" },
+    { text: "Nalla Thoongu", emoji: "😴", sub: "Tension-free-a thoongunga!" },
   ],
 };
 
 // Weekend-specific sub-messages (overlay on top of greeting)
 const WEEKEND_SUBS = [
-  "Weekend vibes! 🎉 Relax pannu, track pannu!",
-  "Weekend-la spending irukum — just track it, no guilt! 🏖️",
-  "Happy weekend! Enjoy responsibly 😊",
-  "Weekend = rest + smart spending! 🌴",
+  "Weekend! Enjoy pannunga! 🎉",
+  "Weekend-la relax pannunga — neenga deserve pannureenga! 🏖️",
+  "Happy weekend! Family time enjoy pannunga 😊",
+  "Weekend = rest & recharge! 🌴",
 ];
 
 // Month-end sub-messages (last 3 days of month)
 const MONTH_END_SUBS = [
-  "Month ending! Un discipline was solid 💪",
-  "Month-end close — nee nalla manage panneenga! 📊",
-  "Almost new month! Fresh budget loading... 🔄",
+  "Month mudiyudhu — nee nalla manage panniteenga! 💪",
+  "Pudhu maasam varappogudhu — fresh start! 📊",
+  "Intha maasam nalla irundheenga! 🔄",
 ];
 
 // Monday motivation
 const MONDAY_SUBS = [
-  "Monday motivation! New week, new savings goals 🚀",
-  "Fresh week start — nalla budget plan pannu! 💡",
+  "Pudhu week! Pudhu energy! 🚀",
+  "Monday — fresh start-ku best day! 💡",
 ];
 
 /**
@@ -218,7 +218,7 @@ export function getPostEntryMessage(opts) {
     ],
     Rent: ["🏠 Rent paid — roof over head secured!", "🏡 Home sweet home! Essential expense tracked!"],
     EMI: ["🏦 EMI on time — credit score loves you!", "💳 EMI tracked! Responsible borrowing! 👍"],
-    Investment: ["📈 Investing! Future-nee romba rich aaguvaa!", "🌱 Money planted — watch it grow!"],
+    Investment: ["📈 Investing! Future-la nee romba rich aaguvaa!", "🌱 Money planted — watch it grow!"],
     Utilities: ["💡 Utilities paid — basic needs covered!", "🔌 Electricity, water — essentials handled!"],
     Gift: ["🎁 Gift giving = spreading joy! Beautiful!", "💝 Generosity tracked — nalla manam irukku!"],
     Other: ["📝 Tracked! Nee miss pannala, super!", "✅ Every expense deserves to be noted!"],
@@ -275,8 +275,8 @@ export function getPostEntryMessage(opts) {
     "✅ Saved! Awareness leads to savings!",
     "💪 Tracked! Nee nalla manage pannra!",
     "🌟 Entry added! Keep going!",
-    "🎯 Tracked! Discipline irukku unnakkul!",
-    "✨ One more tracked — un records eppo clean!",
+    "🎯 Tracked! Unakkul discipline irukku!",
+    "✨ One more tracked — un records ippo clean!",
   ];
   return { message: generic[Math.floor(Math.random() * generic.length)], type: "success" };
 }
@@ -285,53 +285,53 @@ export function getPostEntryMessage(opts) {
 // Rotating Tanglish/English quotes about money, life, and positivity.
 
 const DAILY_QUOTES = [
-  { quote: "Panam varum pogum, plan pannaalaa thangum 💡", author: "" },
-  { quote: "Small savings today, big freedom tomorrow 🕊️", author: "" },
-  { quote: "Track pannradhu thaan first step — nee already winning! 🏆", author: "" },
-  { quote: "Budget is not restriction, it's liberation 🔓", author: "" },
-  { quote: "Oru rupee save pannaalum, oru rupee earn pannadhu ku samam 💰", author: "" },
-  { quote: "Consistency beats intensity — keep tracking! 📊", author: "" },
-  { quote: "Financial peace isn't about how much — it's knowing where it goes 🧘", author: "" },
-  { quote: "Innikku manage pannadhu, naalaikku freedom tharum ✨", author: "" },
-  { quote: "Every expense you track is a step toward your goals 🎯", author: "" },
-  { quote: "Money grows when you watch it — that's exactly what you're doing! 🌱", author: "" },
-  { quote: "Awareness is 90% of financial wellness — nee already there! 💪", author: "" },
-  { quote: "Spending smart > earning more — quality of life matters 🌈", author: "" },
-  { quote: "No guilt, only growth — every day is a fresh start 🌅", author: "" },
-  { quote: "Nee track pannradhu un family-kkum future-kkum 💚", author: "" },
-  { quote: "One entry at a time, one day at a time — that's how wealth is built 🏗️", author: "" },
-  { quote: "Budget pannradhu boring illa — it's your superpower! ⚡", author: "" },
-  { quote: "Even billionaires track their money — nee correct path-la irukka 🛤️", author: "" },
-  { quote: "Financial stress ah reduce panna best way: know your numbers 📱", author: "" },
-  { quote: "Saving is not about deprivation — it's about priorities 🎯", author: "" },
-  { quote: "Nee innikku log pannra habit, 10 years la lakhs save pannum 🏦", author: "" },
-  { quote: "Control your money, or it will control you — nee boss! 👑", author: "" },
-  { quote: "Comparison is the thief of joy — un pace, un race 🏃", author: "" },
-  { quote: "Small leaks sink great ships — that's why tracking matters ⛵", author: "" },
-  { quote: "Nee already doing what 90% of people don't — tracking! 🌟", author: "" },
-  { quote: "Stress-free finances start with one simple habit — this one! 🧠", author: "" },
-  { quote: "Porumaiyum plan-um iruntha, ethuvum saadhikkalaam 🙏", author: "" },
-  { quote: "Don't save what's left after spending — spend what's left after saving 💎", author: "" },
-  { quote: "Mutual respect for money = money respects you back 🤝", author: "" },
-  { quote: "Celebrate small wins — every tracked day is a win! 🎉", author: "" },
-  { quote: "Financial wellness is self-care — nee un-ku nalla seiyura! 💚", author: "" },
-  { quote: "Thittam podu, theermanam edu — plan pannu, decide pannu 📋", author: "" },
-  // ── New Enhanced Quotes ──
-  { quote: "Panam oru tool — nee owner, panam servant! 🔧", author: "" },
-  { quote: "Rich mindset = track, plan, grow. Nee athula first step-la irukka! 🧗", author: "" },
-  { quote: "Un future self unakku thanks solluvaanga for this habit! 🙌", author: "" },
-  { quote: "Stress illama spend panradhu = budget irukradhu. Nee set! 🎯", author: "" },
-  { quote: "Oru nalla habit start panneenga — it compounds like interest! 📈", author: "" },
-  { quote: "Panam varumbol plan pannu, pogumbol learn pannu 🎓", author: "" },
-  { quote: "Nee un family-oda financial hero — silent-a protect pannra! 🦸", author: "" },
-  { quote: "1% better every day = 37x better in a year! 🚀", author: "" },
-  { quote: "Worry about money-a reduce panna oru vazhi — track it! That's you! ✅", author: "" },
-  { quote: "Un app la irukra data = un financial wisdom! 📚", author: "" },
-  { quote: "Overspend aanalum, nee honest-a track panneenga — respect! 🫡", author: "" },
-  { quote: "Kadaisila namma discipline thaan namma-va kaappatrum 🛡️", author: "" },
-  { quote: "Yaarum perfect illa — but tracking makes you better! 🌱", author: "" },
-  { quote: "Weekend spending irukattum — nee track pannra, that's the difference! 🏖️", author: "" },
-  { quote: "Namma vasathikku thakka vaazhkai — that's true wealth! 🏡", author: "" },
+  // ── Simple Tanglish — finance & life wisdom ──
+  { quote: "Innikku save panradhu, naalaikku un freedom 💡" },
+  { quote: "Siru thuli peru vellam — small savings, big future 🌊" },
+  { quote: "Panam varum pogum, plan iruntha thangum 🎯" },
+  { quote: "Un family-oda future, un kaiyil irukku 💚" },
+  { quote: "Thittam pottu senji paarunga — results theriyum ✨" },
+  { quote: "Porumai + plan = vera level success 🏆" },
+  { quote: "Innikku oru step, naalaikku oru milestone 🚀" },
+  { quote: "Nalla habit oru naal-la varaadhu, but innikku start panneenga! 🌱" },
+  { quote: "Vasathi-kku thakka vaazhkai — adhu thaan real wealth 🏡" },
+  { quote: "Kadaisila namma discipline thaan namma-va kaappaathum 🛡️" },
+
+  // ── Clean English — motivational & clear ──
+  { quote: "Every rupee tracked is a rupee saved 💰" },
+  { quote: "Small steps today, big results tomorrow 🌅" },
+  { quote: "You don't need to earn more — you need to know more 📊" },
+  { quote: "Financial peace comes from knowing your numbers 🧘" },
+  { quote: "Saving is choosing your future over your impulse 🎯" },
+  { quote: "The best time to start tracking was yesterday — the next best is today ⏰" },
+  { quote: "Wealth is built one good decision at a time 🏗️" },
+  { quote: "Spend on what matters, track everything else 💎" },
+  { quote: "Consistency beats big moves — daily tracking wins 📈" },
+  { quote: "Knowing where your money goes = less stress, more control 🧠" },
+
+  // ── Encouraging & warm ──
+  { quote: "Nee nalla pannitu irukka — keep going! 💪" },
+  { quote: "Every day you track, you grow stronger 🌟" },
+  { quote: "No guilt, only growth — fresh start every day 🌅" },
+  { quote: "Un effort un family-kkaga — adhu periya vishayam 🫶" },
+  { quote: "1% better every day — that's all it takes 🚀" },
+  { quote: "Nee already doing better than most — be proud 👑" },
+  { quote: "Overspend aanalum, track panra nee honest — respect 🫡" },
+  { quote: "Perfect illa-na paravala — progress irundha podhum 🌱" },
+  { quote: "Un discipline, un superpower ⚡" },
+  { quote: "One entry at a time — adhu thaan un success secret 🔑" },
+
+  // ── Life balance & positivity ──
+  { quote: "Money is a tool — nee thaan boss 🔧" },
+  { quote: "Plan pannu, enjoy pannu, worry pannaadha 🌈" },
+  { quote: "Balance of life = balance of budget 🧘" },
+  { quote: "Smart spending means more for what truly matters ❤️" },
+  { quote: "Celebrate small wins — every tracked day is a victory 🎉" },
+  { quote: "Naalaikku un future self unakku thanks solluvaan 🙌" },
+  { quote: "Financial wellness = self care — nee unakku nalla seiyura 💚" },
+  { quote: "Stress-free finances start with this one habit 📱" },
+  { quote: "Compare pannaadha — un pace, un journey 🏃" },
+  { quote: "Innikku manage panradhu, naalaikku freedom tharum ✨" },
 ];
 
 /**
@@ -718,33 +718,29 @@ export function emojiRain(emoji = "🎉", count = 12) {
  *             avgDaily: number, perfectWeek: boolean, comparedToLastWeek: number|null,
  *             weekLabel: string, encouragement: string, emoji: string }}
  */
-export function getWeeklySummary(expenses) {
+export function getWeeklySummary(expenses, weekOffset = 0) {
   const now = new Date();
-  const dayOfWeek = now.getDay(); // 0=Sun, 6=Sat
-  const hour = now.getHours();
-
-  // Show only on Sunday 5PM+ or Monday any time
-  const isSundayEvening = dayOfWeek === 0 && hour >= 17;
-  const isMonday = dayOfWeek === 1;
-  if (!isSundayEvening && !isMonday) {
-    return { show: false };
-  }
 
   const active = expenses.filter((e) => !e.deleted);
 
-  // ── Compute the "review week" = Mon–Sun ending today (or yesterday if Monday)
-  const refDate = new Date(now);
-  if (isMonday) refDate.setDate(refDate.getDate() - 1); // go back to Sunday
+  // ── Compute the target week (Sun–Sat)
+  // Find Sunday of the current week first
+  const today = new Date(now);
+  today.setHours(0, 0, 0, 0);
+  const dayOfWeek = today.getDay(); // 0=Sun, 6=Sat
+  const currentSunday = new Date(today);
+  currentSunday.setDate(today.getDate() - dayOfWeek);
 
-  // Find Monday of the review week
-  const mondayOffset = refDate.getDay() === 0 ? 6 : refDate.getDay() - 1;
-  const weekStart = new Date(refDate);
-  weekStart.setDate(weekStart.getDate() - mondayOffset);
+  // Apply week offset (0 = this week, -1 = last week, etc.)
+  const weekStart = new Date(currentSunday);
+  weekStart.setDate(weekStart.getDate() + weekOffset * 7);
   weekStart.setHours(0, 0, 0, 0);
 
   const weekEnd = new Date(weekStart);
   weekEnd.setDate(weekEnd.getDate() + 6);
   weekEnd.setHours(23, 59, 59, 999);
+
+  const isCurrentWeek = weekOffset === 0;
 
   const weekStartKey = formatDateKey(weekStart);
   const weekEndKey = formatDateKey(weekEnd);
@@ -755,7 +751,7 @@ export function getWeeklySummary(expenses) {
   const weekExpenses = active.filter((e) => e.dateKey >= weekStartKey && e.dateKey <= weekEndKey);
 
   // Can't show a recap with zero entries
-  if (weekExpenses.length === 0) return { show: false };
+  if (weekExpenses.length === 0) return { show: false, isCurrentWeek, weekLabel };
 
   // Split debits and credits
   const debits = weekExpenses.filter((e) => {
@@ -841,6 +837,7 @@ export function getWeeklySummary(expenses) {
 
   return {
     show: true,
+    isCurrentWeek,
     weekSpent,
     weekIncome,
     entryCount,
