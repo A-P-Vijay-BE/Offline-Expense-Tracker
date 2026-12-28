@@ -191,6 +191,9 @@ export function createCircuitDigestProvider(config) {
       }
 
       // Map rotationName → var1, reminderTime → var2 for Template 105
+      // NOTE: CircuitDigest templates only support ASCII characters.
+      // Rotation names must be stored in English/Tanglish (not Tamil script)
+      // to display correctly in SMS. Tamil script renders as "???????".
       const var1Value = templateVariables.rotationName || "Thanneer Murai";
       const var2Value = templateVariables.reminderTime || "05:30 PM";
 

@@ -64,7 +64,40 @@ export default defineConfig({
             type: "image/png",
             purpose: "maskable"
           }
-        ]
+        ],
+        shortcuts: [
+          {
+            name: "Add Expense",
+            short_name: "Add",
+            description: "Quickly add an expense entry",
+            url: "/?action=add",
+            icons: [{ src: "icons/icon-192.png", sizes: "192x192" }]
+          },
+          {
+            name: "View Dashboard",
+            short_name: "Dashboard",
+            description: "See your spending overview",
+            url: "/?action=dashboard",
+            icons: [{ src: "icons/icon-192.png", sizes: "192x192" }]
+          },
+          {
+            name: "View Accounts",
+            short_name: "Accounts",
+            description: "Check your account balances",
+            url: "/?action=accounts",
+            icons: [{ src: "icons/icon-192.png", sizes: "192x192" }]
+          }
+        ],
+        share_target: {
+          action: "/",
+          method: "GET",
+          params: {
+            title: "title",
+            text: "text",
+            url: "url"
+          }
+        },
+        categories: ["finance", "productivity"]
       },
       injectManifest: {
         globPatterns: ["**/*.{js,css,html,png,svg,ico,webp}"],

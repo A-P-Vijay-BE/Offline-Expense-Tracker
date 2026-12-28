@@ -10,7 +10,7 @@
     "deploy": "vite build && firebase deploy --only hosting"
   },
   "dependencies": {
-    "firebase": "^12.17.1",
+    "firebase": "^13.5.1",
     "idb": "^8.0.3",
     "tesseract.js": "^7.0.0"
   },

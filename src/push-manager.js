@@ -21,6 +21,36 @@ const PUSH_ENABLED_SETTING = "push-enabled";
 // ── Helpers ────────────────────────────────────────────────────────────────
 
 /**
+ * Build schedule data for syncing rotations to the Worker.
+ * Includes postpone info so the Worker can skip original dates
+ * even if cycle math would otherwise match them.
+ *
+ * @param {Array} rotations — active water rotations from IndexedDB
+ * @returns {Array} schedule data for the Worker
+ */
+function buildScheduleData(rotations) {
+  return rotations
+    .filter((r) => r.active && !r.deleted)
+    .map((r) => {
+      const data = {
+        id: r.id,
+        name: r.name,
+        nextDate: r.nextDate,
+        cycleDays: r.cycleDays,
+        reminderTime: r.reminderTime || "17:30",
+      };
+      // Include postpone info so the worker can skip the original date
+      if (r.status === "postponed" && r.history?.length) {
+        const lastPostpone = r.history.find((h) => h.status === "postponed");
+        if (lastPostpone?.date) {
+          data.postponedFromDate = lastPostpone.date;
+        }
+      }
+      return data;
+    });
+}
+
+/**
  * Convert a base64url-encoded VAPID public key to a Uint8Array
  * (required by PushManager.subscribe's applicationServerKey).
  */
@@ -109,15 +139,7 @@ export async function subscribeToPush(rotations = []) {
 
     // Send subscription + schedule to Worker
     const userId = await getUserId();
-    const scheduleData = rotations
-      .filter((r) => r.active && !r.deleted)
-      .map((r) => ({
-        id: r.id,
-        name: r.name,
-        nextDate: r.nextDate,
-        cycleDays: r.cycleDays,
-        reminderTime: r.reminderTime || "17:30",
-      }));
+    const scheduleData = buildScheduleData(rotations);
 
     const response = await fetch(`${pushConfig.workerUrl}/subscribe`, {
       method: "POST",
@@ -214,15 +236,7 @@ export async function syncScheduleToWorker(rotations = []) {
 
   try {
     const userId = await getUserId();
-    const scheduleData = rotations
-      .filter((r) => r.active && !r.deleted)
-      .map((r) => ({
-        id: r.id,
-        name: r.name,
-        nextDate: r.nextDate,
-        cycleDays: r.cycleDays,
-        reminderTime: r.reminderTime || "17:30",
-      }));
+    const scheduleData = buildScheduleData(rotations);
 
     const response = await fetch(`${pushConfig.workerUrl}/sync`, {
       method: "POST",

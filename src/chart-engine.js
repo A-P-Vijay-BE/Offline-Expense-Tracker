@@ -213,7 +213,7 @@ export function renderIncomeExpenseBar(months, formatAmount) {
  * @param {number} year
  * @param {number} month
  * @param {boolean} isCurrentMonth
- * @param {Map<string, Array>} [eventMap] — dateKey → [{name, nameTA, type, emoji}]
+ * @param {Map<string, Array>} [eventMap] - dateKey to [{name, nameTA, type, emoji}]
  */
 export function renderDailyHeatmap(dailyData, currentMonth, formatAmount, year, month, isCurrentMonth, eventMap) {
   if (!dailyData.length) return "";

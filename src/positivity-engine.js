@@ -619,11 +619,14 @@ const CONFETTI_COLORS = ["#FF6B6B", "#4ECDC4", "#45B7D1", "#96CEB4", "#FFEAA7", 
 
 /**
  * Trigger a confetti burst animation.
+ * Each burst is tagged with a unique ID so concurrent bursts don't
+ * accidentally remove each other's elements during cleanup.
  * @param {HTMLElement} [container] — element to anchor to (defaults to body)
  * @param {number} [count=30] — number of confetti pieces
  */
 export function miniConfetti(container, count = 30) {
   const target = container || document.body;
+  const burstId = `confetti-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const rect = container
     ? container.getBoundingClientRect()
     : { left: window.innerWidth / 2, top: window.innerHeight / 3, width: 0, height: 0 };
@@ -632,6 +635,7 @@ export function miniConfetti(container, count = 30) {
   for (let i = 0; i < count; i++) {
     const piece = document.createElement("div");
     piece.className = "mini-confetti";
+    piece.dataset.burstId = burstId;
     const color = CONFETTI_COLORS[Math.floor(Math.random() * CONFETTI_COLORS.length)];
     const size = 4 + Math.random() * 6;
     const angle = Math.random() * 360;
@@ -658,23 +662,26 @@ export function miniConfetti(container, count = 30) {
   }
 
   target.appendChild(frag);
-  // Cleanup after animation
+  // Cleanup only this burst's elements after animation
   setTimeout(() => {
-    target.querySelectorAll(".mini-confetti").forEach((el) => el.remove());
+    target.querySelectorAll(`.mini-confetti[data-burst-id="${burstId}"]`).forEach((el) => el.remove());
   }, 1200);
 }
 
 /**
  * Emoji rain — a fun celebration for big milestones.
- * Drops emoji from top of screen.
+ * Drops emoji from top of screen. Each rain is tagged with a unique class
+ * for reliable cleanup that won't interfere with concurrent rains.
  * @param {string} emoji — the emoji to rain
  * @param {number} [count=12] — number of drops
  */
 export function emojiRain(emoji = "🎉", count = 12) {
+  const rainId = `rain-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const frag = document.createDocumentFragment();
   for (let i = 0; i < count; i++) {
     const drop = document.createElement("div");
     drop.textContent = emoji;
+    drop.className = `emoji-rain-drop ${rainId}`;
     const left = 5 + Math.random() * 90;
     const delay = Math.random() * 0.8;
     const duration = 1.5 + Math.random() * 1;
@@ -693,8 +700,267 @@ export function emojiRain(emoji = "🎉", count = 12) {
   }
   document.body.appendChild(frag);
   setTimeout(() => {
-    document.body.querySelectorAll("[style*='emojiDrop']").forEach((el) => el.remove());
+    document.body.querySelectorAll(`.${rainId}`).forEach((el) => el.remove());
   }, 3500);
+}
+
+// ── Weekly Summary ───────────────────────────────────────────────────────
+// Generates a celebration-worthy weekly recap card for the dashboard.
+// Shows on Sunday evening (after 5 PM) through Monday end-of-day,
+// so the user gets a satisfying "week in review" feeling.
+
+/**
+ * Compute weekly summary stats for the current (ending) week.
+ *
+ * @param {Array<{ dateKey: string, amount: number|string, type: string, category?: string, deleted?: boolean }>} expenses
+ * @returns {{ show: boolean, weekSpent: number, weekIncome: number, entryCount: number,
+ *             daysTracked: number, topCategory: string|null, topCategoryAmount: number,
+ *             avgDaily: number, perfectWeek: boolean, comparedToLastWeek: number|null,
+ *             weekLabel: string, encouragement: string, emoji: string }}
+ */
+export function getWeeklySummary(expenses) {
+  const now = new Date();
+  const dayOfWeek = now.getDay(); // 0=Sun, 6=Sat
+  const hour = now.getHours();
+
+  // Show only on Sunday 5PM+ or Monday any time
+  const isSundayEvening = dayOfWeek === 0 && hour >= 17;
+  const isMonday = dayOfWeek === 1;
+  if (!isSundayEvening && !isMonday) {
+    return { show: false };
+  }
+
+  const active = expenses.filter((e) => !e.deleted);
+
+  // ── Compute the "review week" = Mon–Sun ending today (or yesterday if Monday)
+  const refDate = new Date(now);
+  if (isMonday) refDate.setDate(refDate.getDate() - 1); // go back to Sunday
+
+  // Find Monday of the review week
+  const mondayOffset = refDate.getDay() === 0 ? 6 : refDate.getDay() - 1;
+  const weekStart = new Date(refDate);
+  weekStart.setDate(weekStart.getDate() - mondayOffset);
+  weekStart.setHours(0, 0, 0, 0);
+
+  const weekEnd = new Date(weekStart);
+  weekEnd.setDate(weekEnd.getDate() + 6);
+  weekEnd.setHours(23, 59, 59, 999);
+
+  const weekStartKey = formatDateKey(weekStart);
+  const weekEndKey = formatDateKey(weekEnd);
+
+  const weekLabel = `${weekStart.getDate()} ${weekStart.toLocaleString("en", { month: "short" })} – ${weekEnd.getDate()} ${weekEnd.toLocaleString("en", { month: "short" })}`;
+
+  // Filter this week's expenses
+  const weekExpenses = active.filter((e) => e.dateKey >= weekStartKey && e.dateKey <= weekEndKey);
+
+  // Can't show a recap with zero entries
+  if (weekExpenses.length === 0) return { show: false };
+
+  // Split debits and credits
+  const debits = weekExpenses.filter((e) => {
+    const t = (e.type || "").toLowerCase();
+    return t === "debit" || t === "expense";
+  });
+  const credits = weekExpenses.filter((e) => {
+    const t = (e.type || "").toLowerCase();
+    return t === "credit" || t === "income";
+  });
+
+  const weekSpent = debits.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+  const weekIncome = credits.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+  const entryCount = weekExpenses.length;
+
+  // Days tracked this week (unique dateKeys)
+  const daysSet = new Set(weekExpenses.map((e) => e.dateKey));
+  const daysTracked = daysSet.size;
+  const perfectWeek = daysTracked === 7;
+
+  // Top spending category
+  const catMap = {};
+  for (const e of debits) {
+    const cat = e.category || "Other";
+    catMap[cat] = (catMap[cat] || 0) + (Number(e.amount) || 0);
+  }
+  let topCategory = null;
+  let topCategoryAmount = 0;
+  for (const [cat, amt] of Object.entries(catMap)) {
+    if (amt > topCategoryAmount) {
+      topCategory = cat;
+      topCategoryAmount = amt;
+    }
+  }
+
+  // Daily average this week
+  const avgDaily = daysTracked > 0 ? weekSpent / daysTracked : 0;
+
+  // ── Compare with last week (% change)
+  const prevWeekStart = new Date(weekStart);
+  prevWeekStart.setDate(prevWeekStart.getDate() - 7);
+  const prevWeekEnd = new Date(weekEnd);
+  prevWeekEnd.setDate(prevWeekEnd.getDate() - 7);
+  const prevStartKey = formatDateKey(prevWeekStart);
+  const prevEndKey = formatDateKey(prevWeekEnd);
+
+  const prevDebits = active.filter((e) => {
+    const t = (e.type || "").toLowerCase();
+    return (t === "debit" || t === "expense") && e.dateKey >= prevStartKey && e.dateKey <= prevEndKey;
+  });
+  const prevWeekSpent = prevDebits.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+  const comparedToLastWeek = prevWeekSpent > 0
+    ? Math.round(((weekSpent - prevWeekSpent) / prevWeekSpent) * 100)
+    : null;
+
+  // ── Encouragement message (always positive)
+  let encouragement, emoji;
+
+  if (perfectWeek) {
+    encouragement = "🌟 Perfect week! All 7 days tracked — you're a tracking machine!";
+    emoji = "🏆";
+  } else if (daysTracked >= 5) {
+    encouragement = `💪 ${daysTracked}/7 days tracked — solid discipline!`;
+    emoji = "🔥";
+  } else if (daysTracked >= 3) {
+    encouragement = `📈 ${daysTracked}/7 days — building a great habit!`;
+    emoji = "⚡";
+  } else {
+    encouragement = `🌱 ${daysTracked}/7 days — every day you track is a win!`;
+    emoji = "✨";
+  }
+
+  if (comparedToLastWeek !== null) {
+    if (comparedToLastWeek < -20) {
+      encouragement += " Spent way less than last week — 🎉 amazing control!";
+    } else if (comparedToLastWeek < 0) {
+      encouragement += " Spending down from last week — keep it up! 👏";
+    } else if (comparedToLastWeek < 20) {
+      encouragement += " Spending similar to last week — steady and stable! ⚖️";
+    }
+    // Don't add negative message for spending more — stay positive
+  }
+
+  return {
+    show: true,
+    weekSpent,
+    weekIncome,
+    entryCount,
+    daysTracked,
+    topCategory,
+    topCategoryAmount,
+    avgDaily,
+    perfectWeek,
+    comparedToLastWeek,
+    weekLabel,
+    encouragement,
+    emoji,
+  };
+}
+
+// ── Monthly Recap ────────────────────────────────────────────────────────
+// Shows on the 1st–3rd of each month, summarizing the previous month.
+
+/**
+ * Compute monthly recap stats for the previous month.
+ *
+ * @param {Array<{ dateKey: string, amount: number|string, type: string, category?: string, deleted?: boolean }>} expenses
+ * @returns {{ show: boolean, monthSpent: number, monthIncome: number, savings: number,
+ *             savingsRate: number, entryCount: number, daysTracked: number, totalDays: number,
+ *             topCategory: string|null, topCategoryAmount: number, avgDaily: number,
+ *             monthName: string, year: number, encouragement: string, emoji: string,
+ *             comparedToPrevMonth: number|null }}
+ */
+export function getMonthlySummary(expenses) {
+  const now = new Date();
+  const dayOfMonth = now.getDate();
+
+  // Show only on 1st–3rd of the month
+  if (dayOfMonth > 3) return { show: false };
+
+  const active = expenses.filter((e) => !e.deleted);
+
+  // Previous month's boundaries
+  const prevMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const prevYear = prevMonthDate.getFullYear();
+  const prevMonth = prevMonthDate.getMonth(); // 0-indexed
+  const totalDays = new Date(prevYear, prevMonth + 1, 0).getDate();
+  const monthKey = `${prevYear}-${String(prevMonth + 1).padStart(2, "0")}`;
+  const monthName = prevMonthDate.toLocaleString("en", { month: "long" });
+
+  // Filter previous month's expenses
+  const monthExpenses = active.filter((e) => String(e.dateKey).startsWith(monthKey));
+  if (monthExpenses.length === 0) return { show: false };
+
+  const debits = monthExpenses.filter((e) => {
+    const t = (e.type || "").toLowerCase();
+    return t === "debit" || t === "expense";
+  });
+  const credits = monthExpenses.filter((e) => {
+    const t = (e.type || "").toLowerCase();
+    return t === "credit" || t === "income";
+  });
+
+  const monthSpent = debits.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+  const monthIncome = credits.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+  const savings = monthIncome - monthSpent;
+  const savingsRate = monthIncome > 0 ? Math.round((savings / monthIncome) * 100) : 0;
+  const entryCount = monthExpenses.length;
+
+  const daysSet = new Set(monthExpenses.map((e) => e.dateKey));
+  const daysTracked = daysSet.size;
+
+  // Top category
+  const catMap = {};
+  for (const e of debits) {
+    const cat = e.category || "Other";
+    catMap[cat] = (catMap[cat] || 0) + (Number(e.amount) || 0);
+  }
+  let topCategory = null, topCategoryAmount = 0;
+  for (const [cat, amt] of Object.entries(catMap)) {
+    if (amt > topCategoryAmount) { topCategory = cat; topCategoryAmount = amt; }
+  }
+
+  const avgDaily = daysTracked > 0 ? monthSpent / daysTracked : 0;
+
+  // Compare with the month before
+  const twoMonthsAgo = new Date(prevYear, prevMonth - 1, 1);
+  const twoMonthKey = `${twoMonthsAgo.getFullYear()}-${String(twoMonthsAgo.getMonth() + 1).padStart(2, "0")}`;
+  const prevPrevDebits = active.filter((e) => {
+    const t = (e.type || "").toLowerCase();
+    return (t === "debit" || t === "expense") && String(e.dateKey).startsWith(twoMonthKey);
+  });
+  const prevPrevSpent = prevPrevDebits.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+  const comparedToPrevMonth = prevPrevSpent > 0
+    ? Math.round(((monthSpent - prevPrevSpent) / prevPrevSpent) * 100)
+    : null;
+
+  // Encouragement
+  let encouragement, emoji;
+  if (savingsRate >= 30) {
+    encouragement = `🌟 ${savingsRate}% saved! Outstanding financial discipline!`;
+    emoji = "🏆";
+  } else if (savingsRate >= 15) {
+    encouragement = `💪 ${savingsRate}% saved — solid month!`;
+    emoji = "🔥";
+  } else if (savingsRate > 0) {
+    encouragement = `🌱 ${savingsRate}% saved — every bit counts!`;
+    emoji = "✨";
+  } else if (monthIncome > 0) {
+    encouragement = "📊 Fresh month ahead — new opportunities to save!";
+    emoji = "💫";
+  } else {
+    encouragement = "📊 Great tracking! Knowing your spending is the first step.";
+    emoji = "💡";
+  }
+
+  if (daysTracked >= totalDays - 2) {
+    encouragement += ` Almost perfect tracking — ${daysTracked}/${totalDays} days! 🎯`;
+  }
+
+  return {
+    show: true, monthSpent, monthIncome, savings, savingsRate, entryCount,
+    daysTracked, totalDays, topCategory, topCategoryAmount, avgDaily,
+    monthName, year: prevYear, encouragement, emoji, comparedToPrevMonth,
+  };
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────

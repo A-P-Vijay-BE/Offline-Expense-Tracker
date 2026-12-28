@@ -396,12 +396,24 @@ function isTimeInWindow(time, start, end) {
  * Check if a rotation is due today based on its anchor date and cycle.
  * Works even if the user hasn't opened the app for weeks.
  *
- * @param {{ nextDate: string, cycleDays: number, active?: boolean }} rotation
+ * Also respects postpone: if the rotation was postponed FROM today
+ * (i.e., the user moved it to a later date), skip it even if the
+ * cycle math would otherwise match.
+ *
+ * @param {{ nextDate: string, cycleDays: number, active?: boolean, postponedFromDate?: string }} rotation
  * @param {string} today — "YYYY-MM-DD"
  * @returns {boolean}
  */
 function isRotationDueToday(rotation, today) {
   if (rotation.active === false) return false;
+
+  // Skip if this rotation was postponed FROM today.
+  // The client sends postponedFromDate when the user postpones a rotation.
+  // This prevents SMS/push for the original date after a postpone.
+  if (rotation.postponedFromDate === today) {
+    console.log(`[Remind] Skipping rotation "${rotation.name}" — postponed from ${today}`);
+    return false;
+  }
 
   const anchor = new Date(rotation.nextDate + "T00:00:00Z");
   const todayDate = new Date(today + "T00:00:00Z");
