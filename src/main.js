@@ -92,6 +92,22 @@ import {
   calculateBalanceAfterEachTransaction,
   normalizeType,
 } from "./balance-engine.js";
+import {
+  generateYearWrapup,
+  WRAPUP_SLIDES,
+  getClosingMessage,
+} from "./year-wrapup-engine.js";
+import {
+  generateSmartBudgets,
+  applySmartBudgets,
+  getBudgetCompassion,
+  getOverallBudgetHealth,
+} from "./smart-budget-engine.js";
+import {
+  generateSmartStart,
+  SMART_START_SLIDES,
+  shouldShowSmartStart,
+} from "./smart-start-engine.js";
 import { parseExpense } from "./parser.js";
 import {
   isWebAuthnAvailable,
@@ -1135,15 +1151,31 @@ function getTotalBalance() {
 }
 
 let cachedVisibleExpenses = [];
+let freshStartEnabled = true; // default: only show current year
+let showingArchivedData = false; // temporary toggle to peek at old data
 
 function getVisibleExpenses() {
   return cachedVisibleExpenses;
 }
 
-function recomputeVisibleExpenses() {
-  cachedVisibleExpenses = cachedExpenses
+/** Get ALL non-deleted expenses (bypasses Fresh Start filter). Used by smart engines. */
+function getAllVisibleExpenses() {
+  return cachedExpenses
     .filter((expense) => !expense.deleted)
     .sort((a, b) => String(b.occurredAt).localeCompare(String(a.occurredAt)));
+}
+
+function recomputeVisibleExpenses() {
+  const all = cachedExpenses
+    .filter((expense) => !expense.deleted)
+    .sort((a, b) => String(b.occurredAt).localeCompare(String(a.occurredAt)));
+
+  if (freshStartEnabled && !showingArchivedData) {
+    const currentYearPrefix = `${new Date().getFullYear()}-`;
+    cachedVisibleExpenses = all.filter((e) => String(e.dateKey).startsWith(currentYearPrefix));
+  } else {
+    cachedVisibleExpenses = all;
+  }
 }
 
 // ── Insights Sub-tab Navigation ─────────────────────────────────────────────
@@ -1251,12 +1283,14 @@ function renderInsightsKpi() {
     .reduce((sum, item) => sum + Number(item.amount), 0);
 
   // Effective income — matches Dashboard hero card logic
+  // Use all expenses (bypass Fresh Start) for cross-year carry-forward
   const prevMo = prevMonthKey();
-  const forNextItems = visible
+  const allForIncome = getAllVisibleExpenses();
+  const forNextItems = allForIncome
     .filter((item) => normalizeType(item.type) === "credit" && item.forNextMonth === true && String(item.dateKey).startsWith(prevMo));
   const forNextCredits = forNextItems.reduce((sum, item) => sum + Number(item.amount), 0);
   const forNextDates = new Set(forNextItems.map((item) => item.dateKey));
-  const sameDateDebits = visible
+  const sameDateDebits = allForIncome
     .filter((item) => normalizeType(item.type) === "debit" && forNextDates.has(item.dateKey))
     .reduce((sum, item) => sum + Number(item.amount), 0);
   const effectiveCarryForward = Math.max(0, forNextCredits - sameDateDebits);
@@ -1465,8 +1499,11 @@ async function refreshUI() {
   renderMotivation();
   renderWeeklyRecap();
   renderMonthlyRecap();
+  renderYearWrapupBanner();
+  renderSmartStartBanner();
   renderInstallBanner();
   renderBudgets();
+  tryAutoGenerateBudgets(); // auto-set smart budgets if none exist
   renderRecurring();
   renderWaterRotations();
   // Schedule exact-time background notifications for today's water reminders
@@ -1594,11 +1631,14 @@ function renderSummary() {
     .filter((item) => normalizeType(item.type) === "debit" && String(item.dateKey).startsWith(month))
     .reduce((sum, item) => sum + Number(item.amount), 0);
 
-  const forNextItems = visible
+  // forNextMonth items may be from previous year (Dec→Jan carry-forward)
+  // so we bypass Fresh Start filter to find them
+  const allExpenses = getAllVisibleExpenses();
+  const forNextItems = allExpenses
     .filter((item) => normalizeType(item.type) === "credit" && item.forNextMonth === true && String(item.dateKey).startsWith(prevMo));
   const forNextCredits = forNextItems.reduce((sum, item) => sum + Number(item.amount), 0);
   const forNextDates = new Set(forNextItems.map((item) => item.dateKey));
-  const sameDateDebits = visible
+  const sameDateDebits = allExpenses
     .filter((item) => normalizeType(item.type) === "debit" && forNextDates.has(item.dateKey))
     .reduce((sum, item) => sum + Number(item.amount), 0);
   const effectiveCarryForward = Math.max(0, forNextCredits - sameDateDebits);
@@ -2721,6 +2761,810 @@ function renderMonthlyRecap() {
   }
 }
 
+// ── Year Wrap-up (Spotify Wrapped style) ────────────────────────────────────
+
+let _wrapupCurrentSlide = 0;
+let _wrapupData = null;
+
+function shouldShowYearWrapup() {
+  const now = new Date();
+  const month = now.getMonth(); // 0-indexed: 11 = December, 0 = January
+  const day = now.getDate();
+  // Show in December (any day) or January 1-15
+  return month === 11 || (month === 0 && day <= 15);
+}
+
+function getWrapupYear() {
+  const now = new Date();
+  // In January, wrap up previous year; in December, wrap up current year
+  return now.getMonth() === 0 ? now.getFullYear() - 1 : now.getFullYear();
+}
+
+function renderYearWrapupBanner() {
+  const banner = document.getElementById("yearWrapupBanner");
+  if (!banner) return;
+
+  if (!shouldShowYearWrapup()) {
+    banner.classList.add("hidden");
+    return;
+  }
+
+  const year = getWrapupYear();
+  const yearSpan = document.getElementById("wrapupBannerYear");
+  if (yearSpan) yearSpan.textContent = year;
+
+  // Check if there's enough data
+  const yearPrefix = `${year}-`;
+  const yearExpenses = cachedExpenses.filter(
+    (e) => !e.deleted && String(e.dateKey).startsWith(yearPrefix)
+  );
+
+  if (yearExpenses.length < 5) {
+    banner.classList.add("hidden");
+    return;
+  }
+
+  banner.classList.remove("hidden");
+
+  // Click handler
+  banner.onclick = () => openYearWrapup(year);
+
+  // Also show the CTA in insights panel
+  const insightsCta = document.getElementById("insightsWrapupCta");
+  const insightsBtn = document.getElementById("insightsWrapupBtn");
+  const insightsYear = document.getElementById("insightsWrapupYear");
+  if (insightsCta) {
+    insightsCta.classList.remove("hidden");
+    if (insightsYear) insightsYear.textContent = year;
+    if (insightsBtn) insightsBtn.onclick = () => openYearWrapup(year);
+  }
+}
+
+function openYearWrapup(year) {
+  const overlay = document.getElementById("yearWrapupOverlay");
+  if (!overlay) return;
+
+  _wrapupData = generateYearWrapup(cachedExpenses, cachedAccounts, year);
+  if (!_wrapupData.hasData) {
+    showToast("Not enough data for year wrap-up yet!", "info");
+    return;
+  }
+
+  _wrapupCurrentSlide = 0;
+  renderWrapupSlides();
+  overlay.hidden = false;
+  document.body.style.overflow = "hidden";
+
+  // Fire confetti on open
+  setTimeout(() => {
+    miniConfetti(overlay, 40);
+  }, 600);
+
+  haptic("medium");
+}
+
+function closeYearWrapup() {
+  const overlay = document.getElementById("yearWrapupOverlay");
+  if (!overlay) return;
+  overlay.hidden = true;
+  document.body.style.overflow = "";
+  _wrapupData = null;
+}
+
+function renderWrapupSlides() {
+  const container = document.getElementById("wrapupSlides");
+  const dotsContainer = document.getElementById("wrapupDots");
+  if (!container || !_wrapupData) return;
+
+  const data = _wrapupData;
+  const fmt = formatMoney;
+  const esc = escapeHtml;
+
+  // Build slides HTML
+  const slidesHtml = WRAPUP_SLIDES.map((slideKey) => {
+    let content = "";
+
+    switch (slideKey) {
+      case "intro":
+        content = buildIntroSlide(data);
+        break;
+      case "overview":
+        content = buildOverviewSlide(data, fmt);
+        break;
+      case "monthly":
+        content = buildMonthlySlide(data, fmt);
+        break;
+      case "categories":
+        content = buildCategoriesSlide(data, fmt, esc);
+        break;
+      case "records":
+        content = buildRecordsSlide(data, fmt, esc);
+        break;
+      case "patterns":
+        content = buildPatternsSlide(data, fmt);
+        break;
+      case "discipline":
+        content = buildDisciplineSlide(data);
+        break;
+      case "personality":
+        content = buildPersonalitySlide(data, esc);
+        break;
+      case "funfacts":
+        content = buildFunFactsSlide(data, esc);
+        break;
+      case "closing":
+        content = buildClosingSlide(data, esc);
+        break;
+      default:
+        content = "";
+    }
+
+    return `<div class="year-wrapup__slide${slideKey === "intro" ? " year-wrapup__slide--active" : ""}" data-slide="${slideKey}">${content}</div>`;
+  }).join("");
+
+  container.innerHTML = slidesHtml;
+
+  // Build dots
+  dotsContainer.innerHTML = WRAPUP_SLIDES.map(
+    (_, i) => `<div class="year-wrapup__dot${i === 0 ? " year-wrapup__dot--active" : ""}"></div>`
+  ).join("");
+
+  updateWrapupNav();
+}
+
+function buildIntroSlide(data) {
+  // Generate sparkle positions
+  const sparkles = Array.from({ length: 15 }, (_, i) => {
+    const left = 10 + Math.random() * 80;
+    const top = 10 + Math.random() * 80;
+    const delay = Math.random() * 2;
+    const size = 2 + Math.random() * 4;
+    return `<div class="wrapup-intro__sparkle" style="left:${left}%;top:${top}%;width:${size}px;height:${size}px;animation-delay:${delay}s"></div>`;
+  }).join("");
+
+  return `
+    <div class="wrapup-intro__sparkles">${sparkles}</div>
+    <div class="wrapup-intro__label">Your Year in Review</div>
+    <div class="wrapup-intro__year">${data.year}</div>
+    <div class="wrapup-intro__tagline">
+      Let's see how you managed your money this year ✨
+    </div>
+  `;
+}
+
+function buildOverviewSlide(data, fmt) {
+  const savingsClass = data.totalSavings >= 0 ? "savings-pos" : "savings-neg";
+  return `
+    <div class="wrapup-year-badge">${data.year} Overview</div>
+    <div class="wrapup-slide-emoji">💰</div>
+    <div class="wrapup-slide-title">Your Money Story</div>
+    <div class="wrapup-slide-subtitle">${data.totalTransactions} transactions across ${data.activeMonths} months</div>
+    <div class="wrapup-overview__grid">
+      <div class="wrapup-overview__card">
+        <div class="wrapup-overview__card-emoji">📈</div>
+        <div class="wrapup-overview__card-value wrapup-overview__card-value--income">${fmt(data.totalIncome)}</div>
+        <div class="wrapup-overview__card-label">Total Income</div>
+      </div>
+      <div class="wrapup-overview__card">
+        <div class="wrapup-overview__card-emoji">📉</div>
+        <div class="wrapup-overview__card-value wrapup-overview__card-value--expense">${fmt(data.totalSpent)}</div>
+        <div class="wrapup-overview__card-label">Total Spent</div>
+      </div>
+      <div class="wrapup-overview__card wrapup-overview__card--full">
+        <div class="wrapup-overview__card-emoji">${data.totalSavings >= 0 ? "🎉" : "💪"}</div>
+        <div class="wrapup-overview__card-value wrapup-overview__card-value--${savingsClass}">${fmt(Math.abs(data.totalSavings))}</div>
+        <div class="wrapup-overview__card-label">${data.totalSavings >= 0 ? `Saved! (${data.savingsRate}% savings rate)` : `Over budget — but you tracked it all!`}</div>
+      </div>
+    </div>
+  `;
+}
+
+function buildMonthlySlide(data, fmt) {
+  const maxSpent = Math.max(...data.monthlyData.map((m) => m.spent));
+
+  const bars = data.monthlyData.map((m) => {
+    const height = maxSpent > 0 ? Math.max(4, Math.round((m.spent / maxSpent) * 100)) : 4;
+    let barClass = "wrapup-monthly__bar";
+    if (m.monthName === data.maxSpentMonth.monthName && m.spent > 0) barClass += " wrapup-monthly__bar--max";
+    else if (m.monthName === data.minSpentMonth.monthName && m.spent > 0) barClass += " wrapup-monthly__bar--min";
+
+    return `<div class="wrapup-monthly__bar-group">
+      <div class="${barClass}" style="height:${height}%"></div>
+      <span class="wrapup-monthly__bar-label">${m.monthShort.charAt(0)}</span>
+    </div>`;
+  }).join("");
+
+  return `
+    <div class="wrapup-year-badge">${data.year} Journey</div>
+    <div class="wrapup-slide-emoji">📊</div>
+    <div class="wrapup-slide-title">Month by Month</div>
+    <div class="wrapup-monthly__bars">${bars}</div>
+    <div class="wrapup-monthly__highlights">
+      <div class="wrapup-monthly__chip wrapup-monthly__chip--max">
+        🔴 Most: <strong>${data.maxSpentMonth.monthName}</strong> · ${fmt(data.maxSpentMonth.spent)}
+      </div>
+      <div class="wrapup-monthly__chip wrapup-monthly__chip--min">
+        🟢 Least: <strong>${data.minSpentMonth.monthName}</strong> · ${fmt(data.minSpentMonth.spent)}
+      </div>
+      ${data.bestSavingsMonth.savings > 0 ? `
+      <div class="wrapup-monthly__chip wrapup-monthly__chip--best">
+        💜 Best Savings: <strong>${data.bestSavingsMonth.monthName}</strong> · ${fmt(data.bestSavingsMonth.savings)}
+      </div>` : ""}
+    </div>
+  `;
+}
+
+function buildCategoriesSlide(data, fmt, esc) {
+  const items = data.topCategories.map((cat, i) => {
+    const rank = i + 1;
+    return `<div class="wrapup-categories__item">
+      <div class="wrapup-categories__rank wrapup-categories__rank--${rank}">${rank}</div>
+      <div class="wrapup-categories__emoji">${cat.emoji}</div>
+      <div class="wrapup-categories__info">
+        <div class="wrapup-categories__name">${esc(cat.name)}</div>
+        <div class="wrapup-categories__bar-track">
+          <div class="wrapup-categories__bar-fill" style="width:${cat.percentage}%"></div>
+        </div>
+      </div>
+      <div class="wrapup-categories__pct">${cat.percentage}%</div>
+    </div>`;
+  }).join("");
+
+  return `
+    <div class="wrapup-year-badge">${data.year} Spending</div>
+    <div class="wrapup-slide-emoji">🏆</div>
+    <div class="wrapup-slide-title">Where Your Money Went</div>
+    <div class="wrapup-slide-subtitle">${data.totalCategories} categories total</div>
+    <div class="wrapup-categories__list">${items}</div>
+  `;
+}
+
+function buildRecordsSlide(data, fmt, esc) {
+  const biggestDate = data.biggestExpense.dateKey ? formatDate(data.biggestExpense.dateKey) : "";
+  const biggestDayDate = data.biggestDayKey ? formatDate(data.biggestDayKey) : "";
+  const busiestDate = data.busiestDay ? formatDate(data.busiestDay) : "";
+
+  return `
+    <div class="wrapup-year-badge">${data.year} Records</div>
+    <div class="wrapup-slide-emoji">🏅</div>
+    <div class="wrapup-slide-title">Record Breakers</div>
+    <div class="wrapup-records__list">
+      <div class="wrapup-records__card">
+        <div class="wrapup-records__card-header">
+          <span class="wrapup-records__card-emoji">💸</span>
+          <span class="wrapup-records__card-title">Biggest Single Expense</span>
+        </div>
+        <div class="wrapup-records__card-value">${fmt(data.biggestExpense.amount)}</div>
+        <div class="wrapup-records__card-sub">${esc(data.biggestExpense.description || data.biggestExpense.category || "")} · ${biggestDate}</div>
+      </div>
+      <div class="wrapup-records__card">
+        <div class="wrapup-records__card-header">
+          <span class="wrapup-records__card-emoji">🔥</span>
+          <span class="wrapup-records__card-title">Highest Spending Day</span>
+        </div>
+        <div class="wrapup-records__card-value">${fmt(data.biggestDayTotal)}</div>
+        <div class="wrapup-records__card-sub">${biggestDayDate}</div>
+      </div>
+      <div class="wrapup-records__card">
+        <div class="wrapup-records__card-header">
+          <span class="wrapup-records__card-emoji">⚡</span>
+          <span class="wrapup-records__card-title">Busiest Day</span>
+        </div>
+        <div class="wrapup-records__card-value">${data.busiestDayCount} entries</div>
+        <div class="wrapup-records__card-sub">${busiestDate}</div>
+      </div>
+    </div>
+  `;
+}
+
+function buildPatternsSlide(data, fmt) {
+  return `
+    <div class="wrapup-year-badge">${data.year} Patterns</div>
+    <div class="wrapup-slide-emoji">🔍</div>
+    <div class="wrapup-slide-title">Your Spending DNA</div>
+    <div class="wrapup-patterns__versus">
+      <div class="wrapup-patterns__side">
+        <div class="wrapup-patterns__side-emoji">💼</div>
+        <div class="wrapup-patterns__side-label">Weekdays</div>
+        <div class="wrapup-patterns__side-value">${fmt(data.avgWeekday)}<small>/day</small></div>
+      </div>
+      <div class="wrapup-patterns__vs">VS</div>
+      <div class="wrapup-patterns__side">
+        <div class="wrapup-patterns__side-emoji">🎉</div>
+        <div class="wrapup-patterns__side-label">Weekends</div>
+        <div class="wrapup-patterns__side-value">${fmt(data.avgWeekend)}<small>/day</small></div>
+      </div>
+    </div>
+    <div class="wrapup-patterns__fact">
+      <span>📅</span>
+      <span><strong>${data.topSpendDay}s</strong> are your most expensive day of the week</span>
+    </div>
+  `;
+}
+
+function buildDisciplineSlide(data) {
+  return `
+    <div class="wrapup-year-badge">${data.year} Discipline</div>
+    <div class="wrapup-slide-emoji">💎</div>
+    <div class="wrapup-slide-title">Tracking Mastery</div>
+    <div class="wrapup-slide-subtitle">Your consistency tells a powerful story</div>
+    <div class="wrapup-discipline__stats">
+      <div class="wrapup-discipline__stat">
+        <div class="wrapup-discipline__stat-emoji">📱</div>
+        <div class="wrapup-discipline__stat-value">${data.totalTrackedDays}</div>
+        <div class="wrapup-discipline__stat-label">Days Tracked</div>
+      </div>
+      <div class="wrapup-discipline__stat">
+        <div class="wrapup-discipline__stat-emoji">🔥</div>
+        <div class="wrapup-discipline__stat-value">${data.longestStreak}</div>
+        <div class="wrapup-discipline__stat-label">Longest Streak</div>
+      </div>
+      <div class="wrapup-discipline__stat">
+        <div class="wrapup-discipline__stat-emoji">🧘</div>
+        <div class="wrapup-discipline__stat-value">${data.noSpendDays}</div>
+        <div class="wrapup-discipline__stat-label">No-Spend Days</div>
+      </div>
+      <div class="wrapup-discipline__stat">
+        <div class="wrapup-discipline__stat-emoji">📝</div>
+        <div class="wrapup-discipline__stat-value">${data.totalTransactions}</div>
+        <div class="wrapup-discipline__stat-label">Total Entries</div>
+      </div>
+    </div>
+  `;
+}
+
+function buildPersonalitySlide(data, esc) {
+  const p = data.personality;
+  return `
+    <div class="wrapup-year-badge">${data.year} Personality</div>
+    <div class="wrapup-slide-title">You Are...</div>
+    <div class="wrapup-personality__card" style="background:${p.color}">
+      <div class="wrapup-personality__emoji">${p.emoji}</div>
+      <div class="wrapup-personality__title">${esc(p.title)}</div>
+      <div class="wrapup-personality__title-ta">${esc(p.titleTA)}</div>
+      <div class="wrapup-personality__desc">${esc(p.description)}</div>
+      <div class="wrapup-personality__tip">${esc(p.tip)}</div>
+    </div>
+  `;
+}
+
+function buildFunFactsSlide(data, esc) {
+  const items = data.funFacts.map((fact) =>
+    `<div class="wrapup-funfacts__item">
+      <span class="wrapup-funfacts__emoji">${fact.emoji}</span>
+      <span class="wrapup-funfacts__text">${esc(fact.text)}</span>
+    </div>`
+  ).join("");
+
+  return `
+    <div class="wrapup-year-badge">${data.year} Fun Facts</div>
+    <div class="wrapup-slide-emoji">🎯</div>
+    <div class="wrapup-slide-title">Did You Know?</div>
+    <div class="wrapup-funfacts__list">${items}</div>
+  `;
+}
+
+function buildClosingSlide(data, esc) {
+  const closing = getClosingMessage(data.savingsRate, data.totalTrackedDays);
+  const nextYear = data.year + 1;
+
+  return `
+    <div class="wrapup-slide-emoji" style="font-size:4rem">${closing.emoji}</div>
+    <div class="wrapup-slide-title">That's a Wrap!</div>
+    <div class="wrapup-closing__message">${esc(closing.text)}</div>
+    <div class="wrapup-closing__year-next">${nextYear}</div>
+    <div class="wrapup-closing__cta">Here's to an even better year! 🚀</div>
+  `;
+}
+
+function goToWrapupSlide(index) {
+  const slides = document.querySelectorAll(".year-wrapup__slide");
+  const dots = document.querySelectorAll(".year-wrapup__dot");
+  const progressBar = document.getElementById("wrapupProgressBar");
+
+  if (index < 0 || index >= slides.length) return;
+
+  const goingForward = index > _wrapupCurrentSlide;
+
+  // Exit current slide
+  slides[_wrapupCurrentSlide].classList.remove("year-wrapup__slide--active");
+  slides[_wrapupCurrentSlide].classList.add(
+    goingForward ? "year-wrapup__slide--exit-left" : ""
+  );
+
+  // Clear transition classes after animation
+  setTimeout(() => {
+    slides[_wrapupCurrentSlide]?.classList.remove("year-wrapup__slide--exit-left");
+  }, 500);
+
+  _wrapupCurrentSlide = index;
+
+  // Enter new slide
+  slides[index].classList.add("year-wrapup__slide--active");
+
+  // Update dots
+  dots.forEach((dot, i) => {
+    dot.classList.toggle("year-wrapup__dot--active", i === index);
+  });
+
+  // Update progress bar
+  if (progressBar) {
+    const progress = ((index + 1) / slides.length) * 100;
+    progressBar.style.width = `${progress}%`;
+  }
+
+  updateWrapupNav();
+
+  // Confetti on personality and closing slides
+  if (WRAPUP_SLIDES[index] === "personality" || WRAPUP_SLIDES[index] === "closing") {
+    const overlay = document.getElementById("yearWrapupOverlay");
+    if (overlay) {
+      setTimeout(() => miniConfetti(overlay, 25), 400);
+    }
+  }
+
+  haptic("light");
+}
+
+function updateWrapupNav() {
+  const prevBtn = document.getElementById("wrapupPrevBtn");
+  const nextBtn = document.getElementById("wrapupNextBtn");
+  if (prevBtn) prevBtn.disabled = _wrapupCurrentSlide === 0;
+  if (nextBtn) nextBtn.disabled = _wrapupCurrentSlide === WRAPUP_SLIDES.length - 1;
+}
+
+// Year Wrap-up event listeners (initialized once)
+function initYearWrapupListeners() {
+  const closeBtn = document.getElementById("wrapupCloseBtn");
+  const prevBtn = document.getElementById("wrapupPrevBtn");
+  const nextBtn = document.getElementById("wrapupNextBtn");
+  const overlay = document.getElementById("yearWrapupOverlay");
+
+  if (closeBtn) closeBtn.addEventListener("click", closeYearWrapup);
+  if (prevBtn) prevBtn.addEventListener("click", () => goToWrapupSlide(_wrapupCurrentSlide - 1));
+  if (nextBtn) nextBtn.addEventListener("click", () => goToWrapupSlide(_wrapupCurrentSlide + 1));
+
+  // Keyboard navigation
+  if (overlay) {
+    overlay.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeYearWrapup();
+      else if (e.key === "ArrowRight" || e.key === " ") {
+        e.preventDefault();
+        goToWrapupSlide(_wrapupCurrentSlide + 1);
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        goToWrapupSlide(_wrapupCurrentSlide - 1);
+      }
+    });
+
+    // Touch swipe navigation
+    let touchStartX = 0;
+    let touchEndX = 0;
+
+    overlay.addEventListener("touchstart", (e) => {
+      touchStartX = e.changedTouches[0].screenX;
+    }, { passive: true });
+
+    overlay.addEventListener("touchend", (e) => {
+      touchEndX = e.changedTouches[0].screenX;
+      const diff = touchStartX - touchEndX;
+      if (Math.abs(diff) > 50) {
+        if (diff > 0) goToWrapupSlide(_wrapupCurrentSlide + 1); // Swipe left = next
+        else goToWrapupSlide(_wrapupCurrentSlide - 1); // Swipe right = prev
+      }
+    }, { passive: true });
+  }
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+//  SMART START — New Year Forecast & Goal-setting Experience
+// ══════════════════════════════════════════════════════════════════════════════
+
+let _ssData = null;
+let _ssCurrentSlide = 0;
+
+function renderSmartStartBanner() {
+  const banner = document.getElementById("smartStartBanner");
+  const yearEl = document.getElementById("smartStartBannerYear");
+  if (!banner) return;
+
+  if (!shouldShowSmartStart()) {
+    banner.classList.add("hidden");
+    return;
+  }
+
+  const newYear = new Date().getFullYear();
+  if (yearEl) yearEl.textContent = newYear;
+
+  banner.classList.remove("hidden");
+
+  // Click to open
+  banner.onclick = () => openSmartStart(newYear);
+}
+
+function openSmartStart(year) {
+  const overlay = document.getElementById("smartStartOverlay");
+  if (!overlay) return;
+
+  _ssData = generateSmartStart(cachedExpenses, cachedAccounts, cachedBudgets, year);
+  if (!_ssData.hasData) {
+    showToast("Not enough data yet — keep tracking this month! 📊", "info");
+    return;
+  }
+
+  renderSmartStartSlides();
+  overlay.hidden = false;
+  document.body.style.overflow = "hidden";
+  _ssCurrentSlide = 0;
+  goToSmartStartSlide(0);
+  overlay.focus();
+  haptic("medium");
+}
+
+function closeSmartStart() {
+  const overlay = document.getElementById("smartStartOverlay");
+  if (!overlay) return;
+  overlay.hidden = true;
+  document.body.style.overflow = "";
+}
+
+function renderSmartStartSlides() {
+  const container = document.getElementById("ssSlides");
+  const dotsContainer = document.getElementById("ssDots");
+  if (!container || !_ssData) return;
+
+  const slidesHtml = SMART_START_SLIDES.map((slideKey) => {
+    let content = "";
+    switch (slideKey) {
+      case "welcome": content = buildSSWelcomeSlide(); break;
+      case "recap": content = buildSSRecapSlide(); break;
+      case "budgets": content = buildSSBudgetsSlide(); break;
+      case "prediction": content = buildSSPredictionSlide(); break;
+      case "goal": content = buildSSGoalSlide(); break;
+      case "fortune": content = buildSSFortuneSlide(); break;
+    }
+    return `<div class="smart-start__slide" data-slide="${slideKey}">${content}</div>`;
+  }).join("");
+
+  container.innerHTML = slidesHtml;
+
+  if (dotsContainer) {
+    dotsContainer.innerHTML = SMART_START_SLIDES.map(
+      (_, i) => `<span class="smart-start__dot${i === 0 ? " active" : ""}" data-index="${i}"></span>`
+    ).join("");
+  }
+}
+
+function buildSSWelcomeSlide() {
+  return `
+    <div class="ss-welcome__sparkle">🎆</div>
+    <div class="ss-welcome__year">${_ssData.year}</div>
+    <div class="ss-slide-title">Happy New Year!</div>
+    <div class="ss-welcome__tagline">Un financial journey-ku oru Smart Start kudupom 🚀</div>
+  `;
+}
+
+function buildSSRecapSlide() {
+  const d = _ssData;
+  const savingsClass = d.lastYearSavings >= 0 ? "ss-recap__stat--savings" : "ss-recap__stat--savings-neg";
+  return `
+    <div class="ss-slide-title">${d.lastYear} Quick Recap</div>
+    <div class="ss-slide-subtitle">Last year at a glance</div>
+    <div class="ss-recap__grid">
+      <div class="ss-recap__stat">
+        <span class="ss-recap__stat-value">${escapeHtml(formatMoney(d.lastYearIncome))}</span>
+        <span class="ss-recap__stat-label">Income</span>
+      </div>
+      <div class="ss-recap__stat">
+        <span class="ss-recap__stat-value">${escapeHtml(formatMoney(d.lastYearSpent))}</span>
+        <span class="ss-recap__stat-label">Spent</span>
+      </div>
+      <div class="ss-recap__stat ${savingsClass}">
+        <span class="ss-recap__stat-value">${escapeHtml(formatMoney(Math.abs(d.lastYearSavings)))}</span>
+        <span class="ss-recap__stat-label">${d.lastYearSavings >= 0 ? "Saved 🎉" : "Shortfall"}</span>
+      </div>
+      <div class="ss-recap__stat">
+        <span class="ss-recap__stat-value">${d.lastYearSavingsRate}%</span>
+        <span class="ss-recap__stat-label">Savings Rate</span>
+      </div>
+    </div>
+  `;
+}
+
+function buildSSBudgetsSlide() {
+  const d = _ssData;
+  const suggestions = d.budgetSuggestions?.suggestions || [];
+  if (!suggestions.length) {
+    return `
+      <div class="ss-slide-title">Smart Budgets</div>
+      <div class="ss-slide-subtitle">Not enough history for budget suggestions yet</div>
+    `;
+  }
+  const list = suggestions.slice(0, 6).map((s) =>
+    `<div class="ss-budget-item">
+      <span class="ss-budget-item__cat">${escapeHtml(s.category)}</span>
+      <span class="ss-budget-item__amount">${escapeHtml(formatMoney(s.suggestedAmount))}/mo</span>
+    </div>`
+  ).join("");
+
+  const total = suggestions.reduce((s, b) => s + b.suggestedAmount, 0);
+
+  return `
+    <div class="ss-slide-title">🎯 Smart Budget Plan</div>
+    <div class="ss-slide-subtitle">Auto-calculated from your spending patterns</div>
+    <div class="ss-budgets__list">${list}</div>
+    <div class="ss-budgets__total">Total: ${escapeHtml(formatMoney(total))}/month</div>
+    <button class="ss-budgets__apply-btn" id="ssApplyBudgets">✨ Apply All Budgets</button>
+  `;
+}
+
+function buildSSPredictionSlide() {
+  const d = _ssData;
+  const predictions = d.monthlyPredictions || [];
+  const maxPred = Math.max(...predictions.map((p) => p.predicted), 1);
+
+  const bars = predictions.map((p) => {
+    const h = Math.max(4, Math.round((p.predicted / maxPred) * 100));
+    return `
+      <div class="ss-prediction__bar-wrap">
+        <div class="ss-prediction__bar" style="height:${h}%"></div>
+        <span class="ss-prediction__bar-label">${p.monthName.slice(0, 3)}</span>
+      </div>`;
+  }).join("");
+
+  return `
+    <div class="ss-slide-title">📈 ${d.year} Spending Forecast</div>
+    <div class="ss-slide-subtitle">Based on your ${d.lastYear} spending pattern × 5% improvement</div>
+    <div class="ss-prediction__chart">${bars}</div>
+    <div class="ss-prediction__summary">
+      <div class="ss-prediction__total">${escapeHtml(formatMoney(d.predictedAnnualSpend))}</div>
+      <div class="ss-prediction__total-label">Predicted annual spend</div>
+    </div>
+  `;
+}
+
+function buildSSGoalSlide() {
+  const d = _ssData;
+  const monthlyGoal = d.suggestedSavingsGoal > 0 ? Math.round(d.suggestedSavingsGoal / 12) : 0;
+
+  return `
+    <div class="ss-slide-title">🏆 Savings Goal</div>
+    <div class="ss-slide-subtitle">Stretch target for ${d.year}</div>
+    <div class="ss-goal__current">
+      Last year savings rate: <strong>${d.lastYearSavingsRate}%</strong>
+      → Target: <strong>${d.suggestedSavingsRate}%</strong>
+    </div>
+    <div class="ss-glass-card">
+      <div class="ss-goal__target">
+        <span class="ss-goal__target-value">${escapeHtml(formatMoney(d.suggestedSavingsGoal))}</span>
+        <span class="ss-goal__target-label">Annual savings goal (${escapeHtml(formatMoney(monthlyGoal))}/month)</span>
+      </div>
+    </div>
+    <div class="ss-goal__tip">
+      💡 Tip: Small daily savings compound amazingly — even ₹100/day = ₹36,500/year!
+    </div>
+  `;
+}
+
+function buildSSFortuneSlide() {
+  const d = _ssData;
+  const f = d.fortune;
+  if (!f) {
+    return `
+      <div class="ss-slide-title">🔮 Financial Fortune</div>
+      <div class="ss-slide-subtitle">Keep tracking to unlock your fortune!</div>
+    `;
+  }
+
+  return `
+    <div class="ss-slide-title">🔮 Financial Fortune</div>
+    <div class="ss-slide-subtitle">What the stars say about your ${d.year}</div>
+    <div class="ss-fortune__card">
+      <div class="ss-fortune__icon">${f.title.split(" ")[0]}</div>
+      <div class="ss-fortune__title">${escapeHtml(f.title.replace(/^[^\s]+\s/, ""))}</div>
+      <div class="ss-fortune__prediction">${escapeHtml(f.prediction)}</div>
+      <div class="ss-fortune__meta">
+        <span>Lucky month: <strong>${escapeHtml(f.luckyMonth)}</strong></span>
+        <span>Focus: <strong>${escapeHtml(f.luckyCategory)}</strong></span>
+      </div>
+    </div>
+  `;
+}
+
+function goToSmartStartSlide(index) {
+  if (index < 0 || index >= SMART_START_SLIDES.length) return;
+  _ssCurrentSlide = index;
+
+  const slides = document.querySelectorAll(".smart-start__slide");
+  slides.forEach((slide, i) => {
+    slide.classList.toggle("active", i === index);
+    if (i < index) {
+      slide.style.transform = "translateX(-60px)";
+    } else if (i > index) {
+      slide.style.transform = "translateX(60px)";
+    }
+  });
+
+  const dots = document.querySelectorAll(".smart-start__dot");
+  dots.forEach((dot, i) => dot.classList.toggle("active", i === index));
+
+  const progressBar = document.getElementById("ssProgressBar");
+  if (progressBar) {
+    progressBar.style.width = `${((index + 1) / SMART_START_SLIDES.length) * 100}%`;
+  }
+
+  const prevBtn = document.getElementById("ssPrevBtn");
+  const nextBtn = document.getElementById("ssNextBtn");
+  if (prevBtn) prevBtn.disabled = index === 0;
+  if (nextBtn) nextBtn.disabled = index === SMART_START_SLIDES.length - 1;
+
+  // Wire up the Apply Budgets button on the budgets slide
+  if (SMART_START_SLIDES[index] === "budgets") {
+    const applyBtn = document.getElementById("ssApplyBudgets");
+    if (applyBtn && !applyBtn.dataset.wired) {
+      applyBtn.dataset.wired = "1";
+      applyBtn.addEventListener("click", async () => {
+        applyBtn.disabled = true;
+        applyBtn.textContent = "Applying...";
+        const suggestions = _ssData.budgetSuggestions?.suggestions || [];
+        const { applied } = await applySmartBudgets(suggestions, putBudget, cachedBudgets);
+        if (applied > 0) {
+          cachedBudgets = await getAllBudgets();
+          applyBtn.textContent = `✅ ${applied} budgets set!`;
+          miniConfetti(applyBtn.parentElement, 25);
+          haptic("success");
+        } else {
+          applyBtn.textContent = "Already set!";
+        }
+      }, { once: true });
+    }
+  }
+
+  // Haptic on fortune slide
+  if (SMART_START_SLIDES[index] === "fortune") {
+    haptic("success");
+  }
+}
+
+function initSmartStartListeners() {
+  const closeBtn = document.getElementById("ssCloseBtn");
+  const prevBtn = document.getElementById("ssPrevBtn");
+  const nextBtn = document.getElementById("ssNextBtn");
+  const overlay = document.getElementById("smartStartOverlay");
+
+  if (closeBtn) closeBtn.addEventListener("click", closeSmartStart);
+  if (prevBtn) prevBtn.addEventListener("click", () => goToSmartStartSlide(_ssCurrentSlide - 1));
+  if (nextBtn) nextBtn.addEventListener("click", () => goToSmartStartSlide(_ssCurrentSlide + 1));
+
+  // Keyboard navigation
+  if (overlay) {
+    overlay.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeSmartStart();
+      else if (e.key === "ArrowRight" || e.key === " ") {
+        e.preventDefault();
+        goToSmartStartSlide(_ssCurrentSlide + 1);
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        goToSmartStartSlide(_ssCurrentSlide - 1);
+      }
+    });
+
+    // Touch swipe
+    let touchStartX = 0;
+    overlay.addEventListener("touchstart", (e) => {
+      touchStartX = e.changedTouches[0].screenX;
+    }, { passive: true });
+
+    overlay.addEventListener("touchend", (e) => {
+      const diff = touchStartX - e.changedTouches[0].screenX;
+      if (Math.abs(diff) > 50) {
+        if (diff > 0) goToSmartStartSlide(_ssCurrentSlide + 1);
+        else goToSmartStartSlide(_ssCurrentSlide - 1);
+      }
+    }, { passive: true });
+  }
+}
+
 // ── Install Promotion Banner ─────────────────────────────────────────────────
 const INSTALL_BANNER_DISMISSED_KEY = "install_banner_dismissed";
 const INSTALL_BANNER_MIN_ENTRIES = 3; // show only after user is invested
@@ -2804,11 +3648,77 @@ function renderInstallBanner() {
   }
 }
 
+// ── Auto-Budget Generation ─────────────────────────────────────────────────
+let _autoBudgetAppliedThisSession = false;
+
+async function tryAutoGenerateBudgets() {
+  // Only auto-generate if no budgets exist and we have enough data
+  if (cachedBudgets.length > 0 || _autoBudgetAppliedThisSession) return;
+
+  const result = generateSmartBudgets(cachedExpenses, cachedBudgets);
+  if (!result.hasEnoughData || result.suggestions.length < 2) return;
+
+  // Apply auto-budgets silently
+  const { applied } = await applySmartBudgets(result.suggestions, putBudget, cachedBudgets);
+  if (applied > 0) {
+    _autoBudgetAppliedThisSession = true;
+    // Refresh budgets cache
+    cachedBudgets = await getAllBudgets();
+    renderBudgets();
+    showToast(`🎯 Smart budgets set! ${applied} categories — based on your spending pattern`, "success", 4000);
+  }
+}
+
 // ── Budget Rendering ────────────────────────────────────────────────────────
 function renderBudgets() {
   if (!el.budgetList) return;
   if (!cachedBudgets.length) {
-    el.budgetList.innerHTML = '<p class="budget-list__empty">No budgets set. Tap "+ Set Budget" to add one.</p>';
+    // Check if we can suggest auto-budgets
+    const smartResult = generateSmartBudgets(cachedExpenses, []);
+    if (smartResult.hasEnoughData && smartResult.suggestions.length >= 2) {
+      el.budgetList.innerHTML = `
+        <div class="auto-budget-suggestion">
+          <div class="auto-budget-suggestion__header">
+            <span class="auto-budget-suggestion__icon">🤖</span>
+            <div>
+              <strong class="auto-budget-suggestion__title">Smart Budgets Available!</strong>
+              <p class="auto-budget-suggestion__sub">Based on your spending, we can auto-set ${smartResult.suggestions.length} category budgets — total ${escapeHtml(formatMoney(smartResult.totalSuggested))}/month</p>
+            </div>
+          </div>
+          <div class="auto-budget-suggestion__preview">
+            ${smartResult.suggestions.slice(0, 4).map((s) =>
+              `<span class="auto-budget-suggestion__chip">${escapeHtml(s.category)} · ${escapeHtml(formatMoney(s.suggestedAmount))}</span>`
+            ).join("")}
+            ${smartResult.suggestions.length > 4 ? `<span class="auto-budget-suggestion__chip auto-budget-suggestion__chip--more">+${smartResult.suggestions.length - 4} more</span>` : ""}
+          </div>
+          <div class="auto-budget-suggestion__actions">
+            <button class="small-btn primary-btn" id="applyAutoBudgets">✨ Apply Smart Budgets</button>
+            <button class="small-btn" id="skipAutoBudgets">Set Manually</button>
+          </div>
+        </div>`;
+
+      const applyBtn = document.getElementById("applyAutoBudgets");
+      const skipBtn = document.getElementById("skipAutoBudgets");
+      if (applyBtn) {
+        applyBtn.addEventListener("click", async () => {
+          applyBtn.disabled = true;
+          applyBtn.textContent = "Applying...";
+          const { applied } = await applySmartBudgets(smartResult.suggestions, putBudget, []);
+          if (applied > 0) {
+            cachedBudgets = await getAllBudgets();
+            renderBudgets();
+            showToast(`🎯 ${applied} smart budgets applied!`, "success");
+            miniConfetti(el.budgetList, 20);
+            haptic("success");
+          }
+        }, { once: true });
+      }
+      if (skipBtn) {
+        skipBtn.addEventListener("click", () => openBudgetModal(), { once: true });
+      }
+    } else {
+      el.budgetList.innerHTML = '<p class="budget-list__empty">No budgets set. Tap "+ Set Budget" to add one.</p>';
+    }
     renderBudgetAlert([]);
     return;
   }
@@ -2831,15 +3741,24 @@ function renderBudgets() {
       const statusClass = percent > 100 ? "budget-over" : percent >= 75 ? "budget-warning" : "";
       const barWidth = Math.min(percent, 100);
       budgetData.push({ category: budget.category, spent, limit: budget.amount, percent });
+      // Mini compassion message for items near/over budget
+      let miniCompassion = "";
+      if (percent >= 75) {
+        const compassion = getBudgetCompassion({ category: budget.category, percent, spent, limit: budget.amount });
+        if (compassion) {
+          miniCompassion = `<div class="budget-item__compassion">${escapeHtml(compassion.message)}</div>`;
+        }
+      }
       return `
       <div class="budget-item ${statusClass}" data-budget-id="${escapeHtml(budget.id)}">
         <div class="budget-item__header">
-          <span class="budget-item__category">${escapeHtml(budget.category)}</span>
+          <span class="budget-item__category">${escapeHtml(budget.category)}${budget.autoGenerated ? ' <span class="budget-auto-tag">🤖 Smart</span>' : ''}</span>
           <span class="budget-item__amounts">${escapeHtml(formatMoney(spent))} / ${escapeHtml(formatMoney(budget.amount))}</span>
         </div>
         <div class="budget-bar">
           <div class="budget-fill ${statusClass}" style="width:${barWidth}%"></div>
         </div>
+        ${miniCompassion}
         <div class="budget-item__footer">
           <span class="budget-item__percent">${percent}%</span>
           <button class="small-btn danger" data-action="delete-budget" data-budget-id="${escapeHtml(budget.id)}">Remove</button>
@@ -2872,30 +3791,10 @@ function renderBudgets() {
 }
 
 function renderBudgetAlert(budgetData) {
+  // Compassion messages now show inline per budget item (see renderBudgets).
+  // The standalone alert card is hidden — it was too intrusive on the dashboard.
   const alertCard = document.querySelector("#budgetAlertCard");
-  if (!alertCard) return;
-
-  const warnings = budgetData.filter((b) => b.percent >= 75).sort((a, b) => b.percent - a.percent);
-  if (!warnings.length) {
-    alertCard.classList.add("hidden");
-    return;
-  }
-
-  const top = warnings[0];
-  const remaining = top.limit - top.spent;
-  const fillClass = top.percent >= 100 ? "budget-alert-card__fill--danger" : "";
-
-  alertCard.classList.remove("hidden");
-  alertCard.innerHTML = `
-    <span class="budget-alert-card__icon">${top.percent >= 100 ? "🚨" : "⚠️"}</span>
-    <div class="budget-alert-card__text">
-      ${escapeHtml(top.category)}: ${escapeHtml(formatMoney(top.spent))} / ${escapeHtml(formatMoney(top.limit))} (${top.percent}%)
-      ${remaining > 0 ? ` — ${escapeHtml(formatMoney(remaining))} left this month` : " — Over budget!"}
-      <div class="budget-alert-card__progress">
-        <div class="budget-alert-card__fill ${fillClass}" style="width:${Math.min(top.percent, 100)}%"></div>
-      </div>
-    </div>
-  `;
+  if (alertCard) alertCard.classList.add("hidden");
 }
 
 // ── Recurring Transactions (Dashboard) ─────────────────────────────────────
@@ -9181,6 +10080,57 @@ if (celebrationSoundsToggle) {
   });
 }
 
+// Fresh Start Mode toggle
+const freshStartToggle = document.querySelector("#freshStartToggle");
+if (freshStartToggle) {
+  freshStartToggle.checked = freshStartEnabled;
+  freshStartToggle.addEventListener("change", async () => {
+    freshStartEnabled = freshStartToggle.checked;
+    showingArchivedData = false;
+    await putSetting("freshStartMode", freshStartEnabled);
+    recomputeVisibleExpenses();
+    renderHistory();
+    renderRecentTransactions();
+    renderFreshStartBar();
+    showToast(freshStartEnabled
+      ? "🧹 Fresh Start ON — only this year's data visible"
+      : "📂 All data visible now", "info", 2500);
+  });
+}
+
+// Fresh Start: Peek at archived data (History tab toggle)
+const freshStartPeekBtn = document.getElementById("freshStartPeekBtn");
+if (freshStartPeekBtn) {
+  freshStartPeekBtn.addEventListener("click", () => {
+    showingArchivedData = !showingArchivedData;
+    recomputeVisibleExpenses();
+    renderHistory();
+    renderRecentTransactions();
+    renderInsightsKpi();
+    renderInsightsForTab(activeInsightsTab);
+    renderFreshStartBar();
+    haptic("light");
+  });
+}
+
+function renderFreshStartBar() {
+  const bar = document.getElementById("freshStartBar");
+  const yearEl = document.getElementById("freshStartYear");
+  const peekBtn = document.getElementById("freshStartPeekBtn");
+  if (!bar) return;
+
+  if (freshStartEnabled) {
+    bar.classList.remove("hidden");
+    if (yearEl) yearEl.textContent = new Date().getFullYear();
+    if (peekBtn) {
+      peekBtn.textContent = showingArchivedData ? "Hide previous years" : "View previous years";
+      peekBtn.classList.toggle("fresh-start-bar__btn--active", showingArchivedData);
+    }
+  } else {
+    bar.classList.add("hidden");
+  }
+}
+
 // App Lock
 const appLockToggle = document.querySelector("#appLockToggle");
 if (appLockToggle) {
@@ -10230,6 +11180,8 @@ async function initialize() {
   initSwipeNavigation(tabs, switchTab);
   initChartTooltips();
   initInsightsSubtabs();
+  initYearWrapupListeners();
+  initSmartStartListeners();
   initIncomeSheet();
   initWaterRotations();
   await initDarkMode();
@@ -10242,7 +11194,15 @@ async function initialize() {
   if (el.txDate) el.txDate.value = localDateKey();
   await restoreLastTab();
   await loadWidgetPreferences();
+
+  // Load Fresh Start Mode preference
+  const freshStartSaved = await getSetting("freshStartMode");
+  freshStartEnabled = freshStartSaved !== false; // default true
+  const freshStartToggleEl = document.querySelector("#freshStartToggle");
+  if (freshStartToggleEl) freshStartToggleEl.checked = freshStartEnabled;
+
   await refreshUI();
+  renderFreshStartBar();
 
   // Remove splash screen
   const splash = document.querySelector("#splashScreen");

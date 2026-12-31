@@ -445,6 +445,13 @@
             </label>
             <input type="checkbox" id="celebrationSoundsToggle" class="toggle-switch" />
           </div>
+          <div class="settings-item">
+            <label class="settings-item__label" for="freshStartToggle">
+              <span class="settings-item__text">🧹 Fresh Start Mode</span>
+              <span class="settings-item__desc">Show only this year's data — previous years hidden (tap to peek)</span>
+            </label>
+            <input type="checkbox" id="freshStartToggle" class="toggle-switch" checked />
+          </div>
           <div class="settings-item settings-item--select">
             <label class="settings-item__label" for="defaultAccountSelect">
               <span class="settings-item__text">Default Account</span>
@@ -958,8 +965,76 @@
           <!-- Populated by renderMonthlyRecap() -->
         </div>
 
+        <!-- Year Wrap-up Banner (shown in December / early January) -->
+        <div class="yw-banner dash-enter dash-enter--3 hidden" id="yearWrapupBanner" data-widget="year-wrapup" role="button" tabindex="0" aria-label="View year wrap-up">
+          <!-- Animated background -->
+          <div class="yw-banner__aurora"></div>
+          <div class="yw-banner__particles" aria-hidden="true">
+            <span class="yw-banner__particle" style="--i:0"></span>
+            <span class="yw-banner__particle" style="--i:1"></span>
+            <span class="yw-banner__particle" style="--i:2"></span>
+            <span class="yw-banner__particle" style="--i:3"></span>
+            <span class="yw-banner__particle" style="--i:4"></span>
+            <span class="yw-banner__particle" style="--i:5"></span>
+          </div>
+
+          <div class="yw-banner__body">
+            <!-- Left: Year badge -->
+            <div class="yw-banner__year-block">
+              <span class="yw-banner__year" id="wrapupBannerYear"></span>
+              <span class="yw-banner__year-label">WRAP-UP</span>
+            </div>
+
+            <!-- Center: Text -->
+            <div class="yw-banner__text">
+              <span class="yw-banner__title">Your Year in Review</span>
+              <span class="yw-banner__sub">Tap to see your spending story ✨</span>
+            </div>
+
+            <!-- Right: CTA pill -->
+            <div class="yw-banner__cta">
+              <span class="yw-banner__cta-text">View</span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><polyline points="9 18 15 12 9 6"/></svg>
+            </div>
+          </div>
+        </div>
+
+        <!-- Smart Start New Year Banner -->
+        <div class="ss-banner dash-enter dash-enter--4 hidden" id="smartStartBanner" data-widget="smart-start" role="button" tabindex="0" aria-label="View New Year Smart Start">
+          <!-- Aurora gradient -->
+          <div class="ss-banner__aurora"></div>
+          <div class="ss-banner__particles" aria-hidden="true">
+            <span class="ss-banner__particle" style="--i:0"></span>
+            <span class="ss-banner__particle" style="--i:1"></span>
+            <span class="ss-banner__particle" style="--i:2"></span>
+            <span class="ss-banner__particle" style="--i:3"></span>
+            <span class="ss-banner__particle" style="--i:4"></span>
+            <span class="ss-banner__particle" style="--i:5"></span>
+          </div>
+
+          <div class="ss-banner__body">
+            <!-- Year badge -->
+            <div class="ss-banner__year-block">
+              <span class="ss-banner__year" id="smartStartBannerYear"></span>
+              <span class="ss-banner__year-label">SMART START</span>
+            </div>
+
+            <!-- Text -->
+            <div class="ss-banner__text">
+              <span class="ss-banner__title">Your Year Ahead</span>
+              <span class="ss-banner__sub">Budget plans, predictions & goals 🚀</span>
+            </div>
+
+            <!-- CTA arrow -->
+            <div class="ss-banner__cta">
+              <span class="ss-banner__cta-text">Go</span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><polyline points="9 18 15 12 9 6"/></svg>
+            </div>
+          </div>
+        </div>
+
         <!-- Recent Transactions Preview -->
-        <details class="dash-section dash-enter dash-enter--4" aria-label="Recent transactions" data-widget="recent-txns">
+        <details class="dash-section dash-enter dash-enter--4 " aria-label="Recent transactions" data-widget="recent-txns">
           <summary class="dash-section__toggle">
             <span class="dash-section__toggle-left">
               <svg aria-hidden="true" class="dash-section__icon dash-section__icon--recent" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
@@ -1603,6 +1678,12 @@
             </div>
           </div>
 
+          <!-- Fresh Start: Archived data toggle -->
+          <div class="fresh-start-bar hidden" id="freshStartBar">
+            <span class="fresh-start-bar__text">📂 Showing <span id="freshStartYear"></span> data only</span>
+            <button class="fresh-start-bar__btn" id="freshStartPeekBtn" type="button">View previous years</button>
+          </div>
+
           <!-- History count -->
           <div class="history-count" id="historyCount" aria-live="polite"></div>
 
@@ -1765,6 +1846,18 @@
               <div id="categoryChart" class="category-chart">
                 <div class="skeleton skeleton-card" style="height: 200px"></div>
               </div>
+            </section>
+
+            <!-- Year Wrap-up CTA in Insights -->
+            <section class="insights-section hidden" id="insightsWrapupCta" aria-label="Year wrap-up">
+              <button class="year-wrapup-cta" id="insightsWrapupBtn" type="button">
+                <span class="year-wrapup-cta__icon">🎊</span>
+                <span class="year-wrapup-cta__text">
+                  <strong>View <span id="insightsWrapupYear"></span> Year Wrap-up</strong>
+                  <small>Your Spotify Wrapped, but for expenses!</small>
+                </span>
+                <svg class="year-wrapup-cta__arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="9 18 15 12 9 6"/></svg>
+              </button>
             </section>
           </div>
 
@@ -3195,6 +3288,22 @@
             </div>
             <label class="widget-toggle-switch"><input type="checkbox" checked data-widget-toggle="monthly-recap"><span class="widget-toggle-switch__track"></span></label>
           </div>
+          <div class="widget-toggle-item" data-toggle-widget="year-wrapup">
+            <span class="widget-toggle-item__icon">🎊</span>
+            <div class="widget-toggle-item__info">
+              <div class="widget-toggle-item__name">Year Wrap-up</div>
+              <div class="widget-toggle-item__desc">Annual Spotify Wrapped-style summary</div>
+            </div>
+            <label class="widget-toggle-switch"><input type="checkbox" checked data-widget-toggle="year-wrapup"><span class="widget-toggle-switch__track"></span></label>
+          </div>
+          <div class="widget-toggle-item" data-toggle-widget="smart-start">
+            <span class="widget-toggle-item__icon">🔮</span>
+            <div class="widget-toggle-item__info">
+              <div class="widget-toggle-item__name">Smart Start</div>
+              <div class="widget-toggle-item__desc">New Year forecast &amp; budgets (Jan 1-15)</div>
+            </div>
+            <label class="widget-toggle-switch"><input type="checkbox" checked data-widget-toggle="smart-start"><span class="widget-toggle-switch__track"></span></label>
+          </div>
           <div class="widget-toggle-item" data-toggle-widget="recent-txns">
             <span class="widget-toggle-item__icon">🕐</span>
             <div class="widget-toggle-item__info">
@@ -3204,6 +3313,68 @@
             <label class="widget-toggle-switch"><input type="checkbox" checked data-widget-toggle="recent-txns"><span class="widget-toggle-switch__track"></span></label>
           </div>
         </div>
+      </div>
+    </div>
+
+    <!-- ── Year Wrap-up Overlay (Spotify Wrapped style) ─────────── -->
+    <div id="yearWrapupOverlay" class="year-wrapup" hidden aria-modal="true" role="dialog" aria-label="Year Wrap-up">
+      <div class="year-wrapup__bg"></div>
+
+      <!-- Progress bar -->
+      <div class="year-wrapup__progress">
+        <div class="year-wrapup__progress-bar" id="wrapupProgressBar"></div>
+      </div>
+
+      <!-- Close button -->
+      <button class="year-wrapup__close" id="wrapupCloseBtn" aria-label="Close year wrap-up">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+
+      <!-- Slide container -->
+      <div class="year-wrapup__slides" id="wrapupSlides">
+        <!-- Slides are injected by JS -->
+      </div>
+
+      <!-- Navigation -->
+      <div class="year-wrapup__nav">
+        <button class="year-wrapup__nav-btn" id="wrapupPrevBtn" aria-label="Previous slide" disabled>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="15 18 9 12 15 6"/></svg>
+        </button>
+        <div class="year-wrapup__dots" id="wrapupDots"></div>
+        <button class="year-wrapup__nav-btn" id="wrapupNextBtn" aria-label="Next slide">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="9 18 15 12 9 6"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- ── Smart Start Overlay (New Year forecast) ──────────── -->
+    <div id="smartStartOverlay" class="smart-start" hidden aria-modal="true" role="dialog" aria-label="Smart Start">
+      <div class="smart-start__bg"></div>
+
+      <!-- Progress bar -->
+      <div class="smart-start__progress">
+        <div class="smart-start__progress-bar" id="ssProgressBar"></div>
+      </div>
+
+      <!-- Close button -->
+      <button class="smart-start__close" id="ssCloseBtn" aria-label="Close Smart Start">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+
+      <!-- Slide container -->
+      <div class="smart-start__slides" id="ssSlides">
+        <!-- Slides injected by JS -->
+      </div>
+
+      <!-- Navigation -->
+      <div class="smart-start__nav">
+        <button class="smart-start__nav-btn" id="ssPrevBtn" aria-label="Previous slide" disabled>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="15 18 9 12 15 6"/></svg>
+        </button>
+        <div class="smart-start__dots" id="ssDots"></div>
+        <button class="smart-start__nav-btn" id="ssNextBtn" aria-label="Next slide">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="9 18 15 12 9 6"/></svg>
+        </button>
       </div>
     </div>
 
